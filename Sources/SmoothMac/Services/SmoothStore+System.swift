@@ -255,11 +255,17 @@ extension SmoothStore {
             self?.checkForUpdates(manual: false)
         }
         updateTimer?.invalidate()
-        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.checkForUpdates(manual: false)
             }
         }
+        timer.tolerance = 300
+        updateTimer = timer
+    }
+
+    func skipUpdateVersion(_ version: String) {
+        UserDefaults.standard.set(version, forKey: skippedUpdateKey)
     }
 
     func checkForUpdates(manual: Bool = true) {
@@ -293,6 +299,12 @@ extension SmoothStore {
                 self.availableUpdate = parsed
                 if let update = parsed {
                     self.updateStatus = "v\(update.version) available"
+                    let skipped = UserDefaults.standard.string(forKey: self.skippedUpdateKey)
+                    let shouldPopup = manual || (skipped != update.version && self.promptedUpdateVersion != update.version)
+                    if shouldPopup {
+                        self.promptedUpdateVersion = update.version
+                        self.onUpdateAvailable?(update)
+                    }
                 } else if manual {
                     self.updateStatus = "You're up to date (v\(current))"
                 } else {

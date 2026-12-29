@@ -123,6 +123,8 @@ final class SmoothStore: ObservableObject {
     private let screenshotTargetKey = "BetterMac.screenshotTarget"
     private let suppressPermissionsKey = "BetterMac.suppressPermissionsPrompt"
     private let lastVersionKey = "BetterMac.lastLaunchedVersion"
+    let skippedUpdateKey = "BetterMac.skippedUpdateVersion"
+    var promptedUpdateVersion: String?
     let desktopNamesKey = "SmoothMac.desktopNames"
     let launchAtLoginInitKey = "SmoothMac.launchAtLoginInitialized"
     var pinnedBundleIDs: [String] = []
@@ -144,6 +146,7 @@ final class SmoothStore: ObservableObject {
     var onNotchKeyboardFocusChanged: ((Bool) -> Void)?
     var onLauncherFocusChanged: ((Bool) -> Void)?
     var onOpenPermissionsWindow: (() -> Void)?
+    var onUpdateAvailable: ((AppUpdateInfo) -> Void)?
     private var pollTimer: Timer?
     private var clockTimer: Timer?
     var updateTimer: Timer?

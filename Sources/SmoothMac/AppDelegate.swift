@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popoverPanel: FloatingDockPanel?
     private var notchPanel: FloatingDockPanel?
     private var permissionsPanel: FloatingDockPanel?
+    private var updatePanel: FloatingDockPanel?
     private var mouseMoveMonitor: Any?
     private let store = SmoothStore()
 
@@ -96,6 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onOpenPermissionsWindow = { [weak self] in
             self?.showPermissionsWindow()
         }
+        store.onUpdateAvailable = { [weak self] _ in
+            self?.showUpdateWindow()
+        }
         dockPanel?.ignoresMouseEvents = !store.isDockVisible
         syncMouseMoveMonitor()
 
@@ -105,16 +109,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPermissionsWindow() {
+        showCenteredPanel(&permissionsPanel, size: NSSize(width: 464, height: 390)) {
+            PermissionsPromptView(store: store) { [weak self] in
+                self?.permissionsPanel?.orderOut(nil)
+                self?.permissionsPanel = nil
+            }
+        }
+    }
+
+    private func showUpdateWindow() {
+        showCenteredPanel(&updatePanel, size: NSSize(width: 464, height: 420)) {
+            UpdateAvailableView(store: store) { [weak self] in
+                self?.updatePanel?.orderOut(nil)
+                self?.updatePanel = nil
+            }
+        }
+    }
+
+    private func showCenteredPanel<Content: View>(
+        _ slot: inout FloatingDockPanel?,
+        size: NSSize,
+        @ViewBuilder content: () -> Content
+    ) {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: 464, height: 390)
         let rect = NSRect(
             x: frame.midX - size.width / 2,
             y: frame.midY - size.height / 2,
             width: size.width,
             height: size.height
         )
-        if let existing = permissionsPanel {
+        if let existing = slot {
             existing.setFrame(rect, display: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -122,16 +147,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = makePanel(frame: rect, level: .floating)
         panel.allowKeyFocus = true
         panel.isMovableByWindowBackground = true
-        let view = PermissionsPromptView(store: store) { [weak self] in
-            self?.permissionsPanel?.orderOut(nil)
-            self?.permissionsPanel = nil
-        }
-        let hosting = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: content())
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hosting
         panel.makeKeyAndOrderFront(nil)
-        self.permissionsPanel = panel
+        slot = panel
     }
 
     private func syncMouseMoveMonitor() {
