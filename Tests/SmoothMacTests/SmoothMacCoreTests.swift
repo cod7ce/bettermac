@@ -1,0 +1,308 @@
+import Foundation
+import Testing
+@testable import SmoothMacCore
+
+@Suite("SmoothMacCore Tests")
+struct SmoothMacCoreTests {
+    @Test("AppFilter prioritizes prefix matches over substring matches")
+    func appFilterOrdering() {
+        let apps = [
+            LaunchableApp(name: "Visual Studio Code", bundlePath: "/Applications/Visual Studio Code.app"),
+            LaunchableApp(name: "Safari", bundlePath: "/System/Applications/Safari.app"),
+            LaunchableApp(name: "System Settings", bundlePath: "/System/Applications/System Settings.app"),
+            LaunchableApp(name: "Photos", bundlePath: "/System/Applications/Photos.app")
+        ]
+        let results = AppFilter.search(apps, query: "sa")
+        #expect(results.first?.name == "Safari")
+        #expect(results.count == 1)
+
+        let sResults = AppFilter.search(apps, query: "s")
+        #expect(sResults.prefix(2).map(\.name) == ["Safari", "System Settings"])
+    }
+
+    @Test("AppFilter respects limit on empty query")
+    func appFilterEmptyQueryLimit() {
+        let apps = (1...20).map { LaunchableApp(name: "App \($0)", bundlePath: "/Applications/App\($0).app") }
+        let results = AppFilter.search(apps, query: "   ", limit: 8)
+        #expect(results.count == 8)
+    }
+
+    @Test("TimeFormatter formats countdown safely")
+    func countdownFormatting() {
+        #expect(TimeFormatter.countdown(1500) == "25:00")
+        #expect(TimeFormatter.countdown(65) == "01:05")
+        #expect(TimeFormatter.countdown(0) == "00:00")
+        #expect(TimeFormatter.countdown(-10) == "00:00")
+    }
+
+    @Test("MediaInfo detects active track")
+    func mediaTrackDetection() {
+        let empty = MediaInfo()
+        #expect(!empty.hasTrack)
+
+        let playing = MediaInfo(title: "Midnight City", artist: "M83", source: "Spotify", isPlaying: true)
+        #expect(playing.hasTrack)
+    }
+
+    @Test("SystemMetrics formats Bluetooth connected device summary")
+    func bluetoothSummaryFormatting() {
+        let off = SystemMetrics(bluetoothOn: false, bluetoothDevices: [])
+        #expect(off.bluetoothSummary == "Off")
+
+        let none = SystemMetrics(bluetoothOn: true, bluetoothDevices: [
+            BluetoothDeviceInfo(id: "aa", name: "AirPods Pro", isConnected: false)
+        ])
+        #expect(none.bluetoothSummary == "On · No device")
+
+        let one = SystemMetrics(bluetoothOn: true, bluetoothDevices: [
+            BluetoothDeviceInfo(id: "aa", name: "AirPods Pro", isConnected: true)
+        ])
+        #expect(one.bluetoothSummary == "AirPods Pro")
+
+        let two = SystemMetrics(bluetoothOn: true, bluetoothDevices: [
+            BluetoothDeviceInfo(id: "aa", name: "AirPods Pro", isConnected: true),
+            BluetoothDeviceInfo(id: "bb", name: "MX Master 3S", isConnected: true)
+        ])
+        #expect(two.bluetoothSummary == "AirPods Pro +1")
+    }
+
+    @Test("TrayAppFilter excludes Apple system status daemons and SmoothMac itself")
+    func trayAppFiltering() {
+        #expect(!TrayAppFilter.shouldInclude(bundleIdentifier: "com.apple.controlcenter"))
+        #expect(!TrayAppFilter.shouldInclude(bundleIdentifier: "com.apple.systemuiserver"))
+        #expect(!TrayAppFilter.shouldInclude(bundleIdentifier: "com.smoothmac.dock"))
+        #expect(TrayAppFilter.shouldInclude(bundleIdentifier: "com.knollsoft.Rectangle"))
+        #expect(TrayAppFilter.shouldInclude(bundleIdentifier: "me.damir.dropover-mac"))
+    }
+
+    @Test("MiniCalendarHelper builds accurate days grid and marks today")
+    func miniCalendarGrid() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 28))!
+        let cells = MiniCalendarHelper.daysGrid(for: date, today: date, calendar: cal)
+
+        let realDays = cells.compactMap(\.day)
+        #expect(realDays.count == 31)
+        #expect(realDays.first == 1)
+        #expect(realDays.last == 31)
+
+        // Dec 1, 2026 is a Tuesday -> 1 leading blank (Monday)
+        let leadingBlanks = cells.prefix(while: { $0.day == nil }).count
+        #expect(leadingBlanks == 1)
+
+        let todayCells = cells.filter(\.isToday)
+        #expect(todayCells.count == 1)
+        #expect(todayCells.first?.day == 28)
+    }
+
+    @Test("ArrowChordDetector triggers once only when Left and Right arrows are pressed together")
+    func arrowChordDetection() {
+        var detector = ArrowChordDetector()
+        func send(_ code: UInt16, _ down: Bool) -> Bool {
+            detector.handle(keyCode: code, isDown: down)
+        }
+
+        // Single arrow press should not trigger
+        #expect(!send(ArrowChordDetector.leftArrowKeyCode, true))
+        #expect(!send(ArrowChordDetector.leftArrowKeyCode, false))
+        #expect(!send(ArrowChordDetector.rightArrowKeyCode, true))
+        #expect(!send(ArrowChordDetector.rightArrowKeyCode, false))
+
+        // Simultaneous press triggers exactly once
+        #expect(!send(ArrowChordDetector.leftArrowKeyCode, true))
+        #expect(send(ArrowChordDetector.rightArrowKeyCode, true))
+        // Key repeat while held does not double-trigger
+        #expect(!send(ArrowChordDetector.rightArrowKeyCode, true))
+
+        // Release resets so next simultaneous press triggers again
+        #expect(!send(ArrowChordDetector.leftArrowKeyCode, false))
+        #expect(send(ArrowChordDetector.leftArrowKeyCode, true))
+    }
+
+    @Test("MenuSplitHelper splits app menu items symmetrically around the camera notch")
+    func menuSplitAroundNotch() {
+        let menus = ["Finder", "File", "Edit", "View", "Go", "Window", "Help"]
+        let split = MenuSplitHelper.splitAroundNotch(menus)
+        #expect(split.left == ["Finder", "File", "Edit", "View"])
+        #expect(split.right == ["Go", "Window", "Help"])
+
+        let emptySplit = MenuSplitHelper.splitAroundNotch([String]())
+        #expect(emptySplit.left.isEmpty && emptySplit.right.isEmpty)
+    }
+
+    @Test("SpeedFormatter formats B/s, KB/s, and MB/s cleanly")
+    func networkSpeedFormatting() {
+        #expect(SpeedFormatter.format(bytesPerSecond: -50) == "0 B/s")
+        #expect(SpeedFormatter.format(bytesPerSecond: 512) == "512 B/s")
+        #expect(SpeedFormatter.format(bytesPerSecond: 2048) == "2 KB/s")
+        #expect(SpeedFormatter.format(bytesPerSecond: 1_572_864) == "1.5 MB/s")
+    }
+
+    @Test("PrayerHelper parses times and picks next prayer including wrap-around")
+    func prayerScheduleLogic() {
+        #expect(PrayerHelper.parseMinutes("04:14") == 254)
+        #expect(PrayerHelper.parseMinutes("18:09 (WIB)") == 1089)
+        #expect(PrayerHelper.parseMinutes("invalid") == nil)
+
+        let entries = [
+            PrayerTimeEntry(id: "Fajr", name: "Subuh", time: "04:14", minutesFromMidnight: 254),
+            PrayerTimeEntry(id: "Maghrib", name: "Maghrib", time: "18:09", minutesFromMidnight: 1089),
+            PrayerTimeEntry(id: "Isha", name: "Isya", time: "19:25", minutesFromMidnight: 1165)
+        ]
+
+        let beforeMaghrib = PrayerHelper.nextPrayer(in: entries, nowMinutes: 17 * 60 + 14)
+        #expect(beforeMaghrib?.entry.name == "Maghrib")
+        #expect(beforeMaghrib?.remainingMinutes == 55)
+        #expect(PrayerHelper.formatRemaining(55) == "55m")
+        #expect(PrayerHelper.formatRemaining(75) == "1h 15m")
+
+        // Past Isya wraps to Subuh next day
+        let lateNight = PrayerHelper.nextPrayer(in: entries, nowMinutes: 23 * 60)
+        #expect(lateNight?.entry.name == "Subuh")
+        #expect(lateNight?.remainingMinutes == 60 + 254)
+    }
+
+    @Test("SpacesParser extracts regular desktops and marks active space")
+    func spacesParsing() throws {
+        let sample: [String: Any] = [
+            "SpacesDisplayConfiguration": [
+                "Management Data": [
+                    "Monitors": [
+                        [
+                            "Display Identifier": "Main",
+                            "Current Space": ["ManagedSpaceID": 41],
+                            "Spaces": [
+                                ["ManagedSpaceID": 1, "type": 0],
+                                ["ManagedSpaceID": 41, "type": 0],
+                                ["ManagedSpaceID": 99, "type": 4]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: sample, format: .xml, options: 0)
+        let spaces = SpacesParser.parse(plistData: data)
+        #expect(spaces.count == 2)
+        #expect(spaces[0].label == "Desktop 1" && !spaces[0].isCurrent)
+        #expect(spaces[1].label == "Desktop 2" && spaces[1].isCurrent)
+    }
+}
+
+@Suite("VPN")
+struct VPNTests {
+    @Test("config holds credentials and rejects injected lines")
+    func config() {
+        var p = VPNProfile(host: "vpn.example.com", username: "u", password: "p#1", otp: "123456")
+        #expect(p.validationError == nil)
+        #expect(p.configFile.contains("password = p#1\notp = 123456\n"))
+        p.password = "x\npppd-plugin = /tmp/evil"
+        #expect(p.validationError != nil)
+        p.password = "x"; p.host = "https://vpn.example.com"
+        #expect(p.validationError != nil)
+        p.host = "vpn.example.com"; p.useSSO = true
+        #expect(p.configFile.contains("saml-login = 8020"))
+        #expect(!p.configFile.contains("password"))
+    }
+
+    @Test("log parsing follows one run")
+    func log() {
+        let up = "RUN a\nINFO:   Tunnel is up and running.\n"
+        #expect(VPNLogStatus(log: up, runID: "a").connected)
+        #expect(!VPNLogStatus(log: up, runID: "b").connected)
+        let hash = String(repeating: "ab", count: 32)
+        let bad = VPNLogStatus(log: "RUN a\nERROR:  Gateway certificate validation failed\nERROR:      --trusted-cert \(hash)\nERROR:  Could not log out.\nSMOOTHMAC_EXIT\n", runID: "a")
+        #expect(bad.exited && !bad.connected)
+        #expect(bad.untrustedCert == hash)
+        #expect(bad.error == "Gateway certificate validation failed")
+
+        let otpPrompt = "RUN a\nTwo-factor authentication token: "
+        let waiting = VPNLogStatus(log: otpPrompt, runID: "a")
+        #expect(waiting.awaitingOTP && !waiting.connected && !waiting.exited)
+    }
+
+    @Test("VPNProfile encodes metadata safely without leaking password or OTP")
+    func profileCodableSafety() throws {
+        let p = VPNProfile(name: "Kantor", host: "vpn.kantor.com", port: "443", username: "andi", password: "super-secret-password", otp: "999888", trustedCert: "abc", useSSO: false)
+        #expect(p.displayName == "Kantor")
+        #expect(VPNProfile(host: "vpn.staging.id").displayName == "vpn.staging.id")
+
+        let data = try JSONEncoder().encode(p)
+        let jsonStr = String(decoding: data, as: UTF8.self)
+        #expect(!jsonStr.contains("super-secret-password"))
+        #expect(!jsonStr.contains("999888"))
+
+        let decoded = try JSONDecoder().decode(VPNProfile.self, from: data)
+        #expect(decoded.id == p.id)
+        #expect(decoded.name == "Kantor")
+        #expect(decoded.host == "vpn.kantor.com")
+        #expect(decoded.password.isEmpty)
+        #expect(decoded.otp.isEmpty)
+    }
+}
+
+@Suite("RemoteClient")
+struct RemoteClientTests {
+    @Test("WindTerm and ssh config importers parse SSH sessions accurately")
+    func importers() throws {
+        let windJSON = """
+        [
+          {"session.protocol":"SSH","session.label":"Prod API","session.group":"Work","session.target":"deploy@10.0.0.5","session.port":2222},
+          {"session.protocol":"LocalShell","session.label":"zsh","session.target":""}
+        ]
+        """
+        let windProfiles = RemoteImporters.parseWindTermSessions(data: Data(windJSON.utf8))
+        #expect(windProfiles.count == 1)
+        #expect(windProfiles[0].name == "Prod API")
+        #expect(windProfiles[0].group == "Work")
+        #expect(windProfiles[0].username == "deploy")
+        #expect(windProfiles[0].host == "10.0.0.5")
+        #expect(windProfiles[0].port == "2222")
+        #expect(windProfiles[0].sshCommandLine == "ssh -o StrictHostKeyChecking=accept-new -p '2222' 'deploy@10.0.0.5'")
+
+        let sshCfg = """
+        Host *
+          ServerAliveInterval 60
+
+        Host staging
+          HostName 192.168.1.50
+          User ubuntu
+          Port 2200
+          IdentityFile ~/.ssh/id_ed25519
+        """
+        let cfgProfiles = RemoteImporters.parseSSHConfig(sshCfg)
+        #expect(cfgProfiles.count == 1)
+        #expect(cfgProfiles[0].name == "staging")
+        #expect(cfgProfiles[0].host == "192.168.1.50")
+        #expect(cfgProfiles[0].username == "ubuntu")
+        #expect(cfgProfiles[0].port == "2200")
+    }
+
+    @Test("RemoteProfile Codable omits password and directory parser sorts folders first")
+    func codableAndDirectoryListing() throws {
+        let p = RemoteProfile(name: "FTP Server", proto: .ftp, host: "ftp.example.com", username: "admin", password: "secret-ftp-password")
+        let data = try JSONEncoder().encode(p)
+        let str = String(decoding: data, as: UTF8.self)
+        #expect(!str.contains("secret-ftp-password"))
+
+        let ls = """
+        total 12
+        -rw-r--r-- 1 user group 1024 Dec 29 10:00 readme.txt
+        drwxr-xr-x 2 user group 4096 Dec 29 10:00 backups
+        """
+        let entries = RemoteImporters.parseDirectoryListing(ls)
+        #expect(entries.count == 2)
+        #expect(entries[0].name == "backups" && entries[0].isDirectory)
+        #expect(entries[1].name == "readme.txt" && !entries[1].isDirectory)
+
+        let sections = RemoteGroupBuilder.group([
+            RemoteProfile(name: "DB", group: "Prod", host: "10.0.0.2"),
+            RemoteProfile(name: "App", group: "Prod", host: "10.0.0.1"),
+            RemoteProfile(name: "Local", group: "", host: "127.0.0.1"),
+            RemoteProfile(name: "Dev", group: "Dev", host: "10.0.1.1")
+        ])
+        #expect(sections.map(\.name) == ["Dev", "Prod", "General"])
+        #expect(sections[1].profiles.map(\.name) == ["App", "DB"])
+    }
+}

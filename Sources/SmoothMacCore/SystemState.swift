@@ -1,0 +1,455 @@
+import Foundation
+
+public enum GlassTheme: String, CaseIterable, Sendable {
+    case dark
+    case light
+
+    public var label: String {
+        switch self {
+        case .dark: return "Dark Glass"
+        case .light: return "Light Glass"
+        }
+    }
+}
+
+public enum DockMode: String, CaseIterable, Sendable {
+    case pinned
+    case autoHide
+
+    public var label: String {
+        switch self {
+        case .pinned: return "Dock: Locked"
+        case .autoHide: return "Dock: Auto-Hide"
+        }
+    }
+}
+
+public enum TopBarStyle: String, CaseIterable, Sendable {
+    case smartNotch
+    case threeIslands
+    case off
+
+    public var label: String {
+        switch self {
+        case .smartNotch: return "Smart Notch"
+        case .threeIslands: return "3-Island Glass"
+        case .off: return "Off"
+        }
+    }
+}
+
+public enum ScreenshotTarget: String, CaseIterable, Sendable {
+    case desktop
+    case clipboard
+
+    public var label: String {
+        switch self {
+        case .desktop: return "Desktop"
+        case .clipboard: return "Clipboard"
+        }
+    }
+}
+
+public enum NotchUtilityPanel: String, Equatable, Sendable {
+    case appleMenu
+    case media
+    case scratchpad
+    case dropShelf
+    case prayer
+    case vpn
+    case remote
+}
+
+public enum ShelfTransferMode: String, Equatable, Sendable {
+    case copy
+    case cut
+
+    public var label: String {
+        switch self {
+        case .copy: return "Copy"
+        case .cut: return "Cut"
+        }
+    }
+}
+
+public struct ShelfItem: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let filePath: String?
+    public let text: String?
+    public var transferMode: ShelfTransferMode
+
+    public init(id: UUID = UUID(), title: String, filePath: String? = nil, text: String? = nil, transferMode: ShelfTransferMode = .copy) {
+        self.id = id
+        self.title = title
+        self.filePath = filePath
+        self.text = text
+        self.transferMode = transferMode
+    }
+}
+
+public enum SpeedFormatter {
+    public static func format(bytesPerSecond: Double) -> String {
+        let clamped = max(0, bytesPerSecond)
+        if clamped < 1024 {
+            return "\(Int(clamped)) B/s"
+        } else if clamped < 1024 * 1024 {
+            return String(format: "%.0f KB/s", clamped / 1024)
+        } else {
+            return String(format: "%.1f MB/s", clamped / (1024 * 1024))
+        }
+    }
+}
+
+public struct ArrowChordDetector: Sendable {
+    public static let leftArrowKeyCode: UInt16 = 123
+    public static let rightArrowKeyCode: UInt16 = 124
+
+    private var leftDown = false
+    private var rightDown = false
+    private var fired = false
+
+    public init() {}
+
+    /// Returns true exactly once when both Left and Right Arrow keys are held down together.
+    public mutating func handle(keyCode: UInt16, isDown: Bool) -> Bool {
+        if keyCode == Self.leftArrowKeyCode {
+            leftDown = isDown
+        } else if keyCode == Self.rightArrowKeyCode {
+            rightDown = isDown
+        } else {
+            return false
+        }
+
+        if leftDown && rightDown {
+            if !fired {
+                fired = true
+                return true
+            }
+            return false
+        } else {
+            fired = false
+            return false
+        }
+    }
+}
+
+public enum ActivePopover: String, Equatable, Sendable {
+    case clock
+    case settings
+    case spaces
+    case prayer
+    case media
+    case launcher
+    case metrics
+    case trayApps
+    case quickSettings
+    case windowPreview
+}
+
+public struct LaunchableApp: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let bundlePath: String
+
+    public init(name: String, bundlePath: String) {
+        self.id = bundlePath
+        self.name = name
+        self.bundlePath = bundlePath
+    }
+}
+
+public struct MediaInfo: Equatable, Sendable {
+    public var title: String
+    public var artist: String
+    public var source: String
+    public var isPlaying: Bool
+
+    public init(title: String = "Nothing Playing", artist: String = "Music / Spotify", source: String = "", isPlaying: Bool = false) {
+        self.title = title
+        self.artist = artist
+        self.source = source
+        self.isPlaying = isPlaying
+    }
+
+    public var hasTrack: Bool {
+        !source.isEmpty && title != "Nothing Playing"
+    }
+}
+
+public struct BluetoothDeviceInfo: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let isConnected: Bool
+
+    public init(id: String, name: String, isConnected: Bool) {
+        self.id = id
+        self.name = name
+        self.isConnected = isConnected
+    }
+}
+
+public struct SystemMetrics: Equatable, Sendable {
+    public var cpuPercent: Double
+    public var memoryPercent: Double
+    public var batteryPercent: Int
+    public var isCharging: Bool
+    public var wifiConnected: Bool
+    public var wifiSSID: String
+    public var bluetoothOn: Bool
+    public var bluetoothDevices: [BluetoothDeviceInfo]
+    public var volumePercent: Int
+    public var isMuted: Bool
+
+    public init(
+        cpuPercent: Double = 0,
+        memoryPercent: Double = 0,
+        batteryPercent: Int = 100,
+        isCharging: Bool = false,
+        wifiConnected: Bool = true,
+        wifiSSID: String = "Wi-Fi",
+        bluetoothOn: Bool = false,
+        bluetoothDevices: [BluetoothDeviceInfo] = [],
+        volumePercent: Int = 50,
+        isMuted: Bool = false
+    ) {
+        self.cpuPercent = cpuPercent
+        self.memoryPercent = memoryPercent
+        self.batteryPercent = batteryPercent
+        self.isCharging = isCharging
+        self.wifiConnected = wifiConnected
+        self.wifiSSID = wifiSSID
+        self.bluetoothOn = bluetoothOn
+        self.bluetoothDevices = bluetoothDevices
+        self.volumePercent = volumePercent
+        self.isMuted = isMuted
+    }
+
+    public var connectedBluetoothDevices: [BluetoothDeviceInfo] {
+        bluetoothDevices.filter(\.isConnected)
+    }
+
+    public var bluetoothSummary: String {
+        guard bluetoothOn else { return "Off" }
+        let connected = connectedBluetoothDevices
+        if connected.isEmpty { return "On · No device" }
+        if connected.count == 1 { return connected[0].name }
+        return "\(connected[0].name) +\(connected.count - 1)"
+    }
+}
+
+public enum AppFilter {
+    public static func search(_ apps: [LaunchableApp], query: String, limit: Int = 12) -> [LaunchableApp] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else {
+            return Array(apps.prefix(limit))
+        }
+        let prefixMatches = apps.filter { $0.name.lowercased().hasPrefix(trimmed) }
+        let containsMatches = apps.filter {
+            let lower = $0.name.lowercased()
+            return !lower.hasPrefix(trimmed) && lower.contains(trimmed)
+        }
+        return Array((prefixMatches + containsMatches).prefix(limit))
+    }
+}
+
+public enum TimeFormatter {
+    public static func countdown(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        let mins = clamped / 60
+        let secs = clamped % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+}
+
+public enum TrayAppFilter {
+    private static let ignoredBundleIDs: Set<String> = [
+        "com.apple.controlcenter",
+        "com.apple.systemuiserver",
+        "com.apple.Spotlight",
+        "com.apple.TextInputMenuAgent",
+        "com.apple.WindowManager",
+        "com.apple.notificationcenterui",
+        "com.smoothmac.dock",
+        "com.bettermac.dock"
+    ]
+
+    public static func shouldInclude(bundleIdentifier: String?) -> Bool {
+        guard let bid = bundleIdentifier, !bid.isEmpty else { return true }
+        return !ignoredBundleIDs.contains(bid)
+    }
+}
+
+public struct CalendarDayCell: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let day: Int?
+    public let isToday: Bool
+
+    public init(id: String, day: Int?, isToday: Bool = false) {
+        self.id = id
+        self.day = day
+        self.isToday = isToday
+    }
+}
+
+public enum MiniCalendarHelper {
+    public static let weekdaySymbols = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+
+    public static func monthTitle(for date: Date, calendar: Calendar = .current) -> String {
+        let df = DateFormatter()
+        df.calendar = calendar
+        df.dateFormat = "MMMM yyyy"
+        return df.string(from: date)
+    }
+
+    public static func daysGrid(for monthDate: Date, today: Date = Date(), calendar: Calendar = .current) -> [CalendarDayCell] {
+        guard let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: monthDate)),
+              let range = calendar.range(of: .day, in: .month, for: startOfMonth) else {
+            return []
+        }
+
+        // Convert Sunday=1..Saturday=7 into Monday=0..Sunday=6
+        let weekday = calendar.component(.weekday, from: startOfMonth)
+        let leadingBlanks = (weekday + 5) % 7
+
+        let todayComponents = calendar.dateComponents([.year, .month, .day], from: today)
+        let monthComponents = calendar.dateComponents([.year, .month], from: startOfMonth)
+        let isSameMonthAsToday = (todayComponents.year == monthComponents.year && todayComponents.month == monthComponents.month)
+
+        var cells: [CalendarDayCell] = []
+        for idx in 0..<leadingBlanks {
+            cells.append(CalendarDayCell(id: "blank-\(idx)", day: nil))
+        }
+        for day in range {
+            let isToday = isSameMonthAsToday && todayComponents.day == day
+            cells.append(CalendarDayCell(id: "day-\(day)", day: day, isToday: isToday))
+        }
+        return cells
+    }
+}
+
+public enum MenuSplitHelper {
+    /// Splits menu items symmetrically around the center camera notch.
+    public static func splitAroundNotch<T>(_ items: [T]) -> (left: [T], right: [T]) {
+        guard !items.isEmpty else { return ([], []) }
+        let mid = (items.count + 1) / 2
+        return (Array(items[..<mid]), Array(items[mid...]))
+    }
+}
+
+public struct PrayerTimeEntry: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let time: String
+    public let minutesFromMidnight: Int
+
+    public init(id: String, name: String, time: String, minutesFromMidnight: Int) {
+        self.id = id
+        self.name = name
+        self.time = time
+        self.minutesFromMidnight = minutesFromMidnight
+    }
+}
+
+public struct PrayerSchedule: Equatable, Sendable {
+    public let city: String
+    public let hijriDate: String
+    public let entries: [PrayerTimeEntry]
+
+    public init(city: String, hijriDate: String, entries: [PrayerTimeEntry]) {
+        self.city = city
+        self.hijriDate = hijriDate
+        self.entries = entries
+    }
+}
+
+public enum PrayerHelper {
+    public static func parseMinutes(_ raw: String) -> Int? {
+        // Strip timezone suffix like "04:14 (WIB)"
+        let clean = raw.split(separator: " ").first.map(String.init) ?? raw
+        let parts = clean.split(separator: ":")
+        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]),
+              (0...23).contains(h), (0...59).contains(m) else {
+            return nil
+        }
+        return h * 60 + m
+    }
+
+    public static func nextPrayer(in entries: [PrayerTimeEntry], nowMinutes: Int) -> (entry: PrayerTimeEntry, remainingMinutes: Int)? {
+        guard !entries.isEmpty else { return nil }
+        if let upcoming = entries.first(where: { $0.minutesFromMidnight > nowMinutes }) {
+            return (upcoming, upcoming.minutesFromMidnight - nowMinutes)
+        }
+        // Past Isya: wrap around to Subuh tomorrow
+        let first = entries[0]
+        let remaining = (24 * 60 - nowMinutes) + first.minutesFromMidnight
+        return (first, remaining)
+    }
+
+    public static func formatRemaining(_ minutes: Int) -> String {
+        let clamped = max(0, minutes)
+        let h = clamped / 60
+        let m = clamped % 60
+        if h > 0 {
+            return "\(h)h \(m)m"
+        }
+        return "\(m)m"
+    }
+}
+
+public struct DesktopSpace: Identifiable, Equatable, Sendable {
+    public let id: Int
+    public let index: Int
+    public let isCurrent: Bool
+
+    public init(id: Int, index: Int, isCurrent: Bool) {
+        self.id = id
+        self.index = index
+        self.isCurrent = isCurrent
+    }
+
+    public var label: String { "Desktop \(index)" }
+}
+
+public enum SpacesParser {
+    /// Parses `defaults export com.apple.spaces -` plist data into user Desktops (`type == 0`) on Main display.
+    public static func parse(plistData: Data) -> [DesktopSpace] {
+        guard let root = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let cfg = root["SpacesDisplayConfiguration"] as? [String: Any],
+              let mgmt = cfg["Management Data"] as? [String: Any],
+              let monitors = mgmt["Monitors"] as? [[String: Any]] else {
+            return [DesktopSpace(id: 1, index: 1, isCurrent: true)]
+        }
+        return parse(monitors: monitors)
+    }
+
+    /// Parses live monitor space dictionaries (from `CGSCopyManagedDisplaySpaces` or plist).
+    public static func parse(monitors: [[String: Any]]) -> [DesktopSpace] {
+        let mainMonitor = monitors.first(where: { ($0["Display Identifier"] as? String) == "Main" })
+            ?? monitors.first(where: { !(($0["Spaces"] as? [[String: Any]]) ?? []).isEmpty })
+
+        guard let monitor = mainMonitor,
+              let rawSpaces = monitor["Spaces"] as? [[String: Any]] else {
+            return [DesktopSpace(id: 1, index: 1, isCurrent: true)]
+        }
+
+        let currentID = (monitor["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int
+        var desktops: [DesktopSpace] = []
+        var counter = 0
+        for sp in rawSpaces {
+            let type = (sp["type"] as? Int) ?? 0
+            // type 0 = regular Desktop; type 4 = fullscreen app space
+            guard type == 0, let sid = sp["ManagedSpaceID"] as? Int else { continue }
+            counter += 1
+            desktops.append(DesktopSpace(id: sid, index: counter, isCurrent: sid == currentID))
+        }
+
+        if desktops.isEmpty {
+            return [DesktopSpace(id: 1, index: 1, isCurrent: true)]
+        }
+        if !desktops.contains(where: \.isCurrent) {
+            desktops[0] = DesktopSpace(id: desktops[0].id, index: 1, isCurrent: true)
+        }
+        return desktops
+    }
+}
