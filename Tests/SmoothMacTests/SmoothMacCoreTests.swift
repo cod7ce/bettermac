@@ -484,4 +484,11 @@ struct RemoteClientTests {
             _ = try RemoteProfileVault.decrypt(data: encrypted, machineSeed: "WRONG-UUID")
         }
     }
+
+    @Test("sftpQuote escapes quotes/backslashes and rejects newlines")
+    func sftpQuoteSafety() {
+        #expect(RemoteProfile.sftpQuote("/var/www/my \"file\"\\a.txt") == "\"/var/www/my \\\"file\\\"\\\\a.txt\"")
+        #expect(RemoteProfile.sftpQuote("/tmp/evil\nrm -rf /") == nil)
+        #expect(RemoteProfile.sftpQuote("/tmp/evil\rget /etc/passwd") == nil)
+    }
 }

@@ -138,8 +138,6 @@ public enum ActivePopover: String, Equatable, Sendable {
     case clock
     case settings
     case spaces
-    case prayer
-    case media
     case launcher
     case metrics
     case trayApps

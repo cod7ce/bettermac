@@ -20,6 +20,8 @@ let package = Package(
             path: "Sources/SmoothMac",
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreWLAN"),
                 .linkedFramework("IOBluetooth"),
                 .linkedFramework("IOKit"),

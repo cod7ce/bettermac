@@ -95,7 +95,6 @@ final class VPNController: ObservableObject {
         } else {
             profiles.append(draft)
         }
-        Self.savePassword(draft.password, for: draft.id)
         persistProfiles()
         editingProfile = nil
         editorError = ""
@@ -105,7 +104,6 @@ final class VPNController: ObservableObject {
         guard session(for: id).state == .disconnected else { return }
         profiles.removeAll { $0.id == id }
         sessions.removeValue(forKey: id)
-        Self.deletePassword(for: id)
         persistProfiles()
     }
 
@@ -223,7 +221,7 @@ final class VPNController: ObservableObject {
     private func run(binary: String, profile: VPNProfile, dir: URL, logFile: String, runID: String) async {
         let id = profile.id
         let config = dir.appendingPathComponent("config")
-        defer { try? FileManager.default.removeItem(at: config) }
+        defer { try? FileManager.default.removeItem(at: dir) }
 
         let osa = Process()
         osa.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -294,30 +292,12 @@ final class VPNController: ObservableObject {
 
     // MARK: - Encrypted Persistence (~/Documents/BetterMac/vpn_profiles.enc)
 
-    static var vaultDirectoryURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/BetterMac", isDirectory: true)
-    }
-
-    static var vaultFileURL: URL {
-        vaultDirectoryURL.appendingPathComponent("vpn_profiles.enc")
-    }
-
-    private static func machineSeed() -> String {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
-        if service != 0 {
-            defer { IOObjectRelease(service) }
-            if let uuid = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
-               !uuid.isEmpty {
-                return uuid
-            }
-        }
-        return "BetterMac-\(NSUserName())"
-    }
+    private static let vaultFileName = "vpn_profiles.enc"
+    private static let legacyKeychainService = "com.smoothmac.dock.vpn"
 
     private func loadProfiles() {
-        let seed = Self.machineSeed()
-        if let encrypted = try? Data(contentsOf: Self.vaultFileURL),
+        let seed = VaultStorage.machineSeed()
+        if let encrypted = VaultStorage.read(fileName: Self.vaultFileName),
            let decrypted = try? VPNProfileVault.decrypt(data: encrypted, machineSeed: seed) {
             profiles = decrypted
             return
@@ -327,7 +307,10 @@ final class VPNController: ObservableObject {
         if let data = defaults.data(forKey: Self.profilesKey),
            var decoded = try? JSONDecoder().decode([VPNProfile].self, from: data) {
             for idx in decoded.indices {
-                decoded[idx].password = Self.loadPassword(for: decoded[idx].id)
+                decoded[idx].password = VaultStorage.loadLegacyKeychainPassword(
+                    service: Self.legacyKeychainService,
+                    account: "password.\(decoded[idx].id.uuidString)"
+                )
             }
             profiles = decoded
             if !decoded.isEmpty {
@@ -339,25 +322,19 @@ final class VPNController: ObservableObject {
                 host: legacyHost,
                 port: defaults.string(forKey: "SmoothMac.vpn.port") ?? "443",
                 username: defaults.string(forKey: "SmoothMac.vpn.user") ?? "",
-                password: Self.loadLegacyPassword(),
+                password: VaultStorage.loadLegacyKeychainPassword(service: Self.legacyKeychainService, account: "password"),
                 trustedCert: defaults.string(forKey: "SmoothMac.vpn.cert") ?? "",
                 useSSO: defaults.bool(forKey: "SmoothMac.vpn.sso")
             )
             profiles = [migrated]
-            Self.savePassword(migrated.password, for: migrated.id)
             persistProfiles()
         }
     }
 
     private func persistProfiles() {
-        let fm = FileManager.default
-        let dir = Self.vaultDirectoryURL
-        let file = Self.vaultFileURL
         do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let encrypted = try VPNProfileVault.encrypt(profiles: profiles, machineSeed: Self.machineSeed())
-            try encrypted.write(to: file, options: [.atomic])
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            let encrypted = try VPNProfileVault.encrypt(profiles: profiles, machineSeed: VaultStorage.machineSeed())
+            try VaultStorage.write(encrypted, fileName: Self.vaultFileName)
             defaults.removeObject(forKey: Self.profilesKey)
         } catch {
             if let data = try? JSONEncoder().encode(profiles) {
@@ -365,38 +342,46 @@ final class VPNController: ObservableObject {
             }
         }
     }
+}
 
-    private static func keychainQuery(account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.smoothmac.dock.vpn",
-         kSecAttrAccount as String: account]
+enum VaultStorage {
+    static var directoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/BetterMac", isDirectory: true)
     }
 
-    private static func savePassword(_ password: String, for id: UUID) {
-        let query = keychainQuery(account: "password.\(id.uuidString)")
-        SecItemDelete(query as CFDictionary)
-        if !password.isEmpty {
-            var item = query
-            item[kSecValueData as String] = Data(password.utf8)
-            SecItemAdd(item as CFDictionary, nil)
+    static func machineSeed() -> String {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        if service != 0 {
+            defer { IOObjectRelease(service) }
+            if let uuid = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
+               !uuid.isEmpty {
+                return uuid
+            }
         }
+        return "BetterMac-\(NSUserName())"
     }
 
-    private static func deletePassword(for id: UUID) {
-        SecItemDelete(keychainQuery(account: "password.\(id.uuidString)") as CFDictionary)
+    static func read(fileName: String) -> Data? {
+        try? Data(contentsOf: directoryURL.appendingPathComponent(fileName))
     }
 
-    private static func loadPassword(for id: UUID) -> String {
-        var query = keychainQuery(account: "password.\(id.uuidString)")
-        query[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
-        return String(decoding: data, as: UTF8.self)
+    static func write(_ data: Data, fileName: String) throws {
+        let fm = FileManager.default
+        let dir = directoryURL
+        let file = dir.appendingPathComponent(fileName)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try data.write(to: file, options: [.atomic])
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
-    private static func loadLegacyPassword() -> String {
-        var query = keychainQuery(account: "password")
-        query[kSecReturnData as String] = true
+    static func loadLegacyKeychainPassword(service: String, account: String) -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true
+        ]
         var out: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
         return String(decoding: data, as: UTF8.self)

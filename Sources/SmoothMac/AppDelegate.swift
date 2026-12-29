@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockPanel: FloatingDockPanel?
     private var popoverPanel: FloatingDockPanel?
     private var notchPanel: FloatingDockPanel?
+    private var permissionsPanel: FloatingDockPanel?
+    private var mouseMoveMonitor: Any?
     private let store = SmoothStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -43,19 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Reveal hidden dock immediately when cursor touches the bottom edge of the screen
-        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-            let loc = NSEvent.mouseLocation
-            Task { @MainActor [weak self] in
-                guard let self, self.store.dockMode == .autoHide, !self.store.isDockVisible else { return }
-                let screen = NSScreen.main ?? NSScreen.screens.first
-                guard let frame = screen?.frame else { return }
-                if loc.x >= frame.minX && loc.x <= frame.maxX && loc.y <= frame.minY + 6 {
-                    self.store.setDockVisible(true)
-                }
-            }
-        }
-
         store.onDockVisibilityChanged = { [weak self] visible in
             self?.dockPanel?.ignoresMouseEvents = !visible
             if visible {
@@ -63,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 self?.popoverPanel?.orderOut(nil)
             }
+            self?.syncMouseMoveMonitor()
         }
         store.onDockPopoverChanged = { [weak self] isOpen in
             guard let self, let pop = self.popoverPanel else { return }
@@ -103,7 +93,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pop.resignKey()
             }
         }
+        store.onOpenPermissionsWindow = { [weak self] in
+            self?.showPermissionsWindow()
+        }
         dockPanel?.ignoresMouseEvents = !store.isDockVisible
+        syncMouseMoveMonitor()
+
+        if !store.suppressPermissionsPrompt && store.hasMissingPermissions {
+            showPermissionsWindow()
+        }
+    }
+
+    private func showPermissionsWindow() {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: 464, height: 390)
+        let rect = NSRect(
+            x: frame.midX - size.width / 2,
+            y: frame.midY - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+        if let existing = permissionsPanel {
+            existing.setFrame(rect, display: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = makePanel(frame: rect, level: .floating)
+        panel.allowKeyFocus = true
+        panel.isMovableByWindowBackground = true
+        let view = PermissionsPromptView(store: store) { [weak self] in
+            self?.permissionsPanel?.orderOut(nil)
+            self?.permissionsPanel = nil
+        }
+        let hosting = NSHostingView(rootView: view)
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        panel.contentView = hosting
+        panel.makeKeyAndOrderFront(nil)
+        self.permissionsPanel = panel
+    }
+
+    private func syncMouseMoveMonitor() {
+        let shouldMonitor = store.dockMode == .autoHide && !store.isDockVisible
+        if shouldMonitor && mouseMoveMonitor == nil {
+            mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+                let loc = NSEvent.mouseLocation
+                guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.frame,
+                      loc.x >= frame.minX && loc.x <= frame.maxX && loc.y <= frame.minY + 6 else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.store.dockMode == .autoHide, !self.store.isDockVisible else { return }
+                    self.store.setDockVisible(true)
+                }
+            }
+        } else if !shouldMonitor, let monitor = mouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMoveMonitor = nil
+        }
     }
 
     // Accessory apps have no menu bar, but Cmd+C/V/A in text fields still needs these items.
@@ -197,7 +243,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
-        panel.orderFrontRegardless()
+        if store.topBarStyle == .off {
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
         self.notchPanel = panel
     }
 

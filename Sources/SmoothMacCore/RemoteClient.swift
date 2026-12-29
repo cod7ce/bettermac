@@ -156,6 +156,15 @@ public struct RemoteProfile: Identifiable, Codable, Equatable, Sendable {
     public static func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
+
+    /// Quotes a path for sftp stdin commands; returns nil if the path contains newlines.
+    public static func sftpQuote(_ value: String) -> String? {
+        guard !value.contains(where: \.isNewline) else { return nil }
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
+    }
 }
 
 public struct RemoteFileEntry: Identifiable, Equatable, Sendable {
@@ -300,88 +309,36 @@ public enum RemoteImporters {
 }
 
 public enum RemoteProfileVault {
+    private static let salt = "com.bettermac.ssh.vault.v1"
+    private static let info = "ssh_profiles"
+
     private struct VaultRecord: Codable {
         let id: UUID
-        let name: String
-        let group: String
+        let name, group: String
         let proto: RemoteProtocol
-        let host: String
-        let port: String
-        let username: String
-        let password: String
-        let keyPath: String
-        let remotePath: String
+        let host, port, username, password, keyPath, remotePath: String
 
         init(from p: RemoteProfile) {
-            self.id = p.id
-            self.name = p.name
-            self.group = p.group
-            self.proto = p.proto
-            self.host = p.host
-            self.port = p.port
-            self.username = p.username
-            self.password = p.password
-            self.keyPath = p.keyPath
-            self.remotePath = p.remotePath
+            id = p.id; name = p.name; group = p.group; proto = p.proto
+            host = p.host; port = p.port; username = p.username
+            password = p.password; keyPath = p.keyPath; remotePath = p.remotePath
         }
 
         func toProfile() -> RemoteProfile {
-            RemoteProfile(
-                id: id,
-                name: name,
-                group: group,
-                proto: proto,
-                host: host,
-                port: port,
-                username: username,
-                keyPath: keyPath,
-                remotePath: remotePath,
-                password: password
-            )
+            RemoteProfile(id: id, name: name, group: group, proto: proto,
+                          host: host, port: port, username: username,
+                          keyPath: keyPath, remotePath: remotePath, password: password)
         }
-    }
-
-    private struct Envelope: Codable {
-        let version: Int
-        let cipher: String
-        let payload: String
-    }
-
-    private static func deriveKey(seed: String) -> SymmetricKey {
-        let input = SymmetricKey(data: Data(seed.utf8))
-        return HKDF<SHA256>.deriveKey(
-            inputKeyMaterial: input,
-            salt: Data("com.bettermac.ssh.vault.v1".utf8),
-            info: Data("ssh_profiles".utf8),
-            outputByteCount: 32
-        )
     }
 
     /// Encrypts SSH/SFTP/FTP profiles (including passwords) with AES-256-GCM.
     public static func encrypt(profiles: [RemoteProfile], machineSeed: String) throws -> Data {
-        let records = profiles.map(VaultRecord.init(from:))
-        let plaintext = try JSONEncoder().encode(records)
-        let key = deriveKey(seed: machineSeed)
-        let sealed = try AES.GCM.seal(plaintext, using: key)
-        guard let combined = sealed.combined else {
-            throw NSError(domain: "BetterMacVault", code: 1, userInfo: [NSLocalizedDescriptionKey: "Encryption failed."])
-        }
-        let envelope = Envelope(version: 1, cipher: "AES-256-GCM", payload: combined.base64EncodedString())
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(envelope)
+        try EncryptedVault.encrypt(profiles.map(VaultRecord.init(from:)), machineSeed: machineSeed, salt: salt, info: info)
     }
 
     /// Decrypts AES-256-GCM vault data back into full `RemoteProfile` items.
     public static func decrypt(data: Data, machineSeed: String) throws -> [RemoteProfile] {
-        let envelope = try JSONDecoder().decode(Envelope.self, from: data)
-        guard let combined = Data(base64Encoded: envelope.payload) else {
-            throw NSError(domain: "BetterMacVault", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid vault payload."])
-        }
-        let key = deriveKey(seed: machineSeed)
-        let box = try AES.GCM.SealedBox(combined: combined)
-        let plaintext = try AES.GCM.open(box, using: key)
-        let records = try JSONDecoder().decode([VaultRecord].self, from: plaintext)
-        return records.map { $0.toProfile() }
+        try EncryptedVault.decrypt([VaultRecord].self, data: data, machineSeed: machineSeed, salt: salt, info: info)
+            .map { $0.toProfile() }
     }
 }

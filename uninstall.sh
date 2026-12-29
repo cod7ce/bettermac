@@ -38,6 +38,7 @@ sleep 0.5
 echo "-> Restoring native macOS Dock & Menu Bar..."
 defaults delete com.apple.dock autohide-delay 2>/dev/null || true
 defaults write com.apple.dock autohide -bool false 2>/dev/null || true
+defaults write NSGlobalDomain _HIHideMenuBar -bool false 2>/dev/null || true
 osascript -e 'tell application "System Events" to set autohide menu bar of dock preferences to false' 2>/dev/null || true
 killall Dock 2>/dev/null || true
 

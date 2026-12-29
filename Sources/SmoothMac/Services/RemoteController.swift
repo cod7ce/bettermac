@@ -1,6 +1,5 @@
 import AppKit
-import IOKit
-import Security
+import os
 import SmoothMacCore
 
 @MainActor
@@ -62,7 +61,6 @@ final class RemoteController: ObservableObject {
         } else {
             profiles.append(draft)
         }
-        Self.savePassword(draft.password, for: draft.id)
         persistProfiles()
         editingProfile = nil
         editorError = ""
@@ -74,7 +72,6 @@ final class RemoteController: ObservableObject {
             closeBrowser()
         }
         profiles.removeAll { $0.id == id }
-        Self.deletePassword(for: id)
         persistProfiles()
     }
 
@@ -227,6 +224,10 @@ final class RemoteController: ObservableObject {
         guard savePanel.runModal() == .OK, let dest = savePanel.url else { return }
 
         let remoteFile = currentRemotePath + entry.name
+        guard profile.proto == .ftp || (RemoteProfile.sftpQuote(remoteFile) != nil && RemoteProfile.sftpQuote(dest.path) != nil) else {
+            statusMessage = "Path cannot contain newlines."
+            return
+        }
         isLoadingRemote = true
         statusMessage = "Downloading \(entry.name)..."
         ioQueue.async { [weak self] in
@@ -235,9 +236,10 @@ final class RemoteController: ObservableObject {
                 let remoteURL = Self.buildCurlURL(profile: profile, path: remoteFile)
                 let cfg = Self.curlStdinConfig(profile: profile)
                 res = Self.runCurl(args: ["-sS", "-K", "-", "-o", dest.path, remoteURL], stdinConfig: cfg)
+            } else if let qRemote = RemoteProfile.sftpQuote(remoteFile), let qDest = RemoteProfile.sftpQuote(dest.path) {
+                res = Self.runSFTP(profile: profile, batchCommands: "get \(qRemote) \(qDest)\n")
             } else {
-                let batch = "get \(Self.sftpQuote(remoteFile)) \(Self.sftpQuote(dest.path))\n"
-                res = Self.runSFTP(profile: profile, batchCommands: batch)
+                res = (-1, "", "Path cannot contain newlines.")
             }
             Task { @MainActor [weak self] in
                 self?.isLoadingRemote = false
@@ -262,6 +264,10 @@ final class RemoteController: ObservableObject {
         let fileName = fileURL.lastPathComponent
         let remoteFile = currentRemotePath + fileName
         let pathSnapshot = currentRemotePath
+        guard profile.proto == .ftp || (RemoteProfile.sftpQuote(fileURL.path) != nil && RemoteProfile.sftpQuote(remoteFile) != nil) else {
+            statusMessage = "Path cannot contain newlines."
+            return
+        }
 
         isLoadingRemote = true
         statusMessage = "Uploading \(fileName)..."
@@ -271,9 +277,10 @@ final class RemoteController: ObservableObject {
                 let remoteURL = Self.buildCurlURL(profile: profile, path: remoteFile)
                 let cfg = Self.curlStdinConfig(profile: profile)
                 res = Self.runCurl(args: ["-sS", "-K", "-", "-T", fileURL.path, remoteURL], stdinConfig: cfg)
+            } else if let qLocal = RemoteProfile.sftpQuote(fileURL.path), let qRemote = RemoteProfile.sftpQuote(remoteFile) {
+                res = Self.runSFTP(profile: profile, batchCommands: "put \(qLocal) \(qRemote)\n")
             } else {
-                let batch = "put \(Self.sftpQuote(fileURL.path)) \(Self.sftpQuote(remoteFile))\n"
-                res = Self.runSFTP(profile: profile, batchCommands: batch)
+                res = (-1, "", "Path cannot contain newlines.")
             }
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -290,6 +297,10 @@ final class RemoteController: ObservableObject {
 
     private func fetchDirectory(profile: RemoteProfile, path: String) {
         let dirPath = normalizedDirPath(path)
+        guard profile.proto == .ftp || RemoteProfile.sftpQuote(dirPath) != nil else {
+            statusMessage = "Path cannot contain newlines."
+            return
+        }
 
         isLoadingRemote = true
         statusMessage = "Loading \(dirPath)..."
@@ -299,9 +310,10 @@ final class RemoteController: ObservableObject {
                 let remoteURL = Self.buildCurlURL(profile: profile, path: dirPath)
                 let cfg = Self.curlStdinConfig(profile: profile)
                 res = Self.runCurl(args: ["-sS", "-K", "-", remoteURL], stdinConfig: cfg)
+            } else if let qDir = RemoteProfile.sftpQuote(dirPath) {
+                res = Self.runSFTP(profile: profile, batchCommands: "ls -la \(qDir)\n")
             } else {
-                let batch = "ls -la \(Self.sftpQuote(dirPath))\n"
-                res = Self.runSFTP(profile: profile, batchCommands: batch)
+                res = (-1, "", "Path cannot contain newlines.")
             }
             let parsed = RemoteImporters.parseDirectoryListing(res.stdout)
             Task { @MainActor [weak self] in
@@ -325,11 +337,48 @@ final class RemoteController: ObservableObject {
         return p
     }
 
-    private nonisolated static func sftpQuote(_ value: String) -> String {
-        let escaped = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
+    private nonisolated static func runProcess(
+        executable: String,
+        args: [String],
+        environment: [String: String]? = nil,
+        stdin: String
+    ) -> (code: Int32, stdout: String, stderr: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: executable)
+        task.arguments = args
+        if let environment { task.environment = environment }
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        task.standardInput = inPipe
+        task.standardOutput = outPipe
+        task.standardError = errPipe
+
+        do {
+            try task.run()
+            inPipe.fileHandleForWriting.write(Data(stdin.utf8))
+            try? inPipe.fileHandleForWriting.close()
+
+            // Drain stdout & stderr concurrently before waitUntilExit to avoid 64KB pipe buffer deadlock.
+            let errBox = OSAllocatedUnfairLock(initialState: Data())
+            let group = DispatchGroup()
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = errPipe.fileHandleForReading.readDataToEndOfFile()
+                errBox.withLock { $0 = data }
+                group.leave()
+            }
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.wait()
+            task.waitUntilExit()
+
+            let out = String(decoding: outData, as: UTF8.self)
+            let err = String(decoding: errBox.withLock { $0 }, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (task.terminationStatus, out, err)
+        } catch {
+            return (-1, "", error.localizedDescription)
+        }
     }
 
     private nonisolated static func runSFTP(profile: RemoteProfile, batchCommands: String) -> (code: Int32, stdout: String, stderr: String) {
@@ -375,29 +424,7 @@ final class RemoteController: ObservableObject {
         let target = profile.username.isEmpty ? profile.host : "\(profile.username)@\(profile.host)"
         args.append(target)
 
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/sftp")
-        task.arguments = args
-        task.environment = env
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        task.standardInput = inPipe
-        task.standardOutput = outPipe
-        task.standardError = errPipe
-
-        do {
-            try task.run()
-            inPipe.fileHandleForWriting.write(Data((batchCommands + "quit\n").utf8))
-            try? inPipe.fileHandleForWriting.close()
-            task.waitUntilExit()
-            let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return (task.terminationStatus, out, err)
-        } catch {
-            return (-1, "", error.localizedDescription)
-        }
+        return runProcess(executable: "/usr/bin/sftp", args: args, environment: env, stdin: batchCommands + "quit\n")
     }
 
     private nonisolated static func buildCurlURL(profile: RemoteProfile, path: String) -> String {
@@ -417,56 +444,17 @@ final class RemoteController: ObservableObject {
     }
 
     private nonisolated static func runCurl(args: [String], stdinConfig: String) -> (code: Int32, stdout: String, stderr: String) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        task.arguments = args
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        task.standardInput = inPipe
-        task.standardOutput = outPipe
-        task.standardError = errPipe
-
-        do {
-            try task.run()
-            inPipe.fileHandleForWriting.write(Data(stdinConfig.utf8))
-            try? inPipe.fileHandleForWriting.close()
-            task.waitUntilExit()
-            let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return (task.terminationStatus, out, err)
-        } catch {
-            return (-1, "", error.localizedDescription)
-        }
+        runProcess(executable: "/usr/bin/curl", args: args, stdin: stdinConfig)
     }
 
     // MARK: - Encrypted Persistence (~/Documents/BetterMac/ssh_profiles.enc)
 
-    static var vaultDirectoryURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/BetterMac", isDirectory: true)
-    }
-
-    static var vaultFileURL: URL {
-        vaultDirectoryURL.appendingPathComponent("ssh_profiles.enc")
-    }
-
-    private static func machineSeed() -> String {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
-        if service != 0 {
-            defer { IOObjectRelease(service) }
-            if let uuid = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
-               !uuid.isEmpty {
-                return uuid
-            }
-        }
-        return "BetterMac-\(NSUserName())"
-    }
+    private static let vaultFileName = "ssh_profiles.enc"
+    private static let legacyKeychainService = "com.smoothmac.dock.remote"
 
     private func loadProfiles() {
-        let seed = Self.machineSeed()
-        if let encrypted = try? Data(contentsOf: Self.vaultFileURL),
+        let seed = VaultStorage.machineSeed()
+        if let encrypted = VaultStorage.read(fileName: Self.vaultFileName),
            let decrypted = try? RemoteProfileVault.decrypt(data: encrypted, machineSeed: seed) {
             profiles = decrypted
             return
@@ -478,7 +466,10 @@ final class RemoteController: ObservableObject {
             return
         }
         for idx in decoded.indices {
-            decoded[idx].password = Self.loadPassword(for: decoded[idx].id)
+            decoded[idx].password = VaultStorage.loadLegacyKeychainPassword(
+                service: Self.legacyKeychainService,
+                account: "password.\(decoded[idx].id.uuidString)"
+            )
         }
         profiles = decoded
         if !decoded.isEmpty {
@@ -487,15 +478,9 @@ final class RemoteController: ObservableObject {
     }
 
     private func persistProfiles() {
-        let fm = FileManager.default
-        let dir = Self.vaultDirectoryURL
-        let file = Self.vaultFileURL
         do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let encrypted = try RemoteProfileVault.encrypt(profiles: profiles, machineSeed: Self.machineSeed())
-            try encrypted.write(to: file, options: [.atomic])
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-            // Keep legacy metadata in sync only without passwords (or remove stale legacy key)
+            let encrypted = try RemoteProfileVault.encrypt(profiles: profiles, machineSeed: VaultStorage.machineSeed())
+            try VaultStorage.write(encrypted, fileName: Self.vaultFileName)
             defaults.removeObject(forKey: Self.profilesKey)
         } catch {
             // Fallback to UserDefaults if Documents folder access is denied
@@ -503,33 +488,5 @@ final class RemoteController: ObservableObject {
                 defaults.set(data, forKey: Self.profilesKey)
             }
         }
-    }
-
-    private static func keychainQuery(account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.smoothmac.dock.remote",
-         kSecAttrAccount as String: account]
-    }
-
-    private static func savePassword(_ password: String, for id: UUID) {
-        let query = keychainQuery(account: "password.\(id.uuidString)")
-        SecItemDelete(query as CFDictionary)
-        if !password.isEmpty {
-            var item = query
-            item[kSecValueData as String] = Data(password.utf8)
-            SecItemAdd(item as CFDictionary, nil)
-        }
-    }
-
-    private static func deletePassword(for id: UUID) {
-        SecItemDelete(keychainQuery(account: "password.\(id.uuidString)") as CFDictionary)
-    }
-
-    private static func loadPassword(for id: UUID) -> String {
-        var query = keychainQuery(account: "password.\(id.uuidString)")
-        query[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
-        return String(decoding: data, as: UTF8.self)
     }
 }
