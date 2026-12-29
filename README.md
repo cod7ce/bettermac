@@ -98,6 +98,14 @@ swift test
 
 ---
 
+## Support
+
+If you find BetterMac useful, consider supporting development (buat langganan AI 😂):
+
+[![Support me on Trakteer](https://img.shields.io/badge/Trakteer-Support%20BetterMac-BE1E2D?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://trakteer.id/ginanjar_setiawan)
+
+---
+
 ## License
 
 Copyright © 2026 gibsmon
