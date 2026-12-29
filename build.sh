@@ -3,14 +3,36 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-echo "Building BetterMac (arm64 release)..."
-swift build -c release --arch arm64
+ARCH="arm64"
+MAKE_DMG=false
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dmg) MAKE_DMG=true ;;
+        --arch)
+            ARCH="${2:-arm64}"
+            shift
+            ;;
+        --intel) ARCH="x86_64" ;;
+        --universal) ARCH="universal" ;;
+    esac
+    shift
+done
+
+echo "Building BetterMac ($ARCH release)..."
+if [ "$ARCH" = "universal" ]; then
+    swift build -c release --arch arm64 --arch x86_64
+    BIN_PATH=".build/apple/Products/Release/BetterMac"
+else
+    swift build -c release --arch "$ARCH"
+    BIN_PATH=".build/${ARCH}-apple-macosx/release/BetterMac"
+fi
 
 APP_DIR="BetterMac.app"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
-cp ".build/arm64-apple-macosx/release/BetterMac" "$APP_DIR/Contents/MacOS/BetterMac"
+cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/BetterMac"
 
 # Build AppIcon.icns from logo_v2.png (fallback: logo.jpeg)
 LOGO_SRC=""
@@ -74,8 +96,8 @@ touch "$APP_DIR"
 echo "Built $PWD/$APP_DIR successfully."
 
 # Package drag-and-drop macOS installer DMG only when --dmg is explicitly passed
-if [ "${1:-}" = "--dmg" ]; then
-    DMG_NAME="BetterMac-0.0.3-arm64.dmg"
+if [ "$MAKE_DMG" = true ]; then
+    DMG_NAME="BetterMac-0.0.3-${ARCH}.dmg"
     STAGING_DIR=$(mktemp -d)
     cp -R "$APP_DIR" "$STAGING_DIR/"
     ln -s /Applications "$STAGING_DIR/Applications"
