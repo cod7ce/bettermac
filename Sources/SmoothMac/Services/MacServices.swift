@@ -1401,17 +1401,61 @@ final class SmoothStore: ObservableObject {
 
     func activateOrLaunch(_ item: DockAppItem) {
         if let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == item.bundleIdentifier }) {
-            if running.isActive {
-                running.hide()
-            } else {
+            let unminimized = unminimizeWindowsIfNeeded(pid: running.processIdentifier)
+            if unminimized {
                 running.unhide()
                 running.activate(options: [.activateAllWindows])
+                return
+            }
+            if running.isActive {
+                running.hide()
+                return
+            }
+            running.unhide()
+            running.activate(options: [.activateAllWindows])
+            // Trigger native reopen event (restores minimized windows even if AX is unavailable)
+            if let url = running.bundleURL ?? item.bundleURL {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: config)
             }
             return
         }
         if let url = item.bundleURL {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    /// Unminimizes windows if all/any standard windows of `pid` are minimized in the Dock.
+    /// Returns true if at least one minimized window was restored.
+    private func unminimizeWindowsIfNeeded(pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let axApp = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let windows = windowsRef as? [AXUIElement], !windows.isEmpty else {
+            return false
+        }
+
+        var visibleCount = 0
+        var minimizedWindows: [AXUIElement] = []
+        for win in windows {
+            var minRef: CFTypeRef?
+            let isMin = (AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success)
+                && ((minRef as? Bool) == true)
+            if isMin {
+                minimizedWindows.append(win)
+            } else {
+                visibleCount += 1
+            }
+        }
+
+        guard visibleCount == 0, !minimizedWindows.isEmpty else { return false }
+        for win in minimizedWindows {
+            AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+        }
+        return true
     }
 
     func launchApp(atPath path: String) {
