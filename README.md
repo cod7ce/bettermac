@@ -95,3 +95,11 @@ swift test
 | **Screen Recording** *(optional)* | Live thumbnails in Hover Mini Window Preview |
 | **Bluetooth** *(optional)* | Showing connected Bluetooth device names in Tray & Quick Settings |
 | **Automation** *(optional)* | Launching SSH in Terminal, Apple Menu power dialogs |
+
+---
+
+## License
+
+Copyright © 2026 gibsmon
+
+BetterMac is free software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the [LICENSE](LICENSE) file for the full license text.
