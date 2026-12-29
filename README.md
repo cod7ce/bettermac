@@ -54,7 +54,7 @@
   - Save, edit, and delete multiple FortiGate SSL VPN profiles with per-profile passwords stored safely in **macOS Keychain**.
   - Supports **concurrent multi-VPN tunnels**, **SSO/SAML**, and **interactive Email OTP** right after clicking Connect.
 - **SSH & SFTP / FTP Client:**
-  - Unified **SSH / SFTP** config per server (plus pure **FTP**), organized into **collapsible WindTerm-style groups** (collapsed by default, auto-expanded on search).
+  - Unified **SSH / SFTP** config per server (plus pure **FTP**), organized into **collapsible WindTerm-style groups** (collapsed by default, auto-expanded on search), stored encrypted (**AES-256-GCM**) in `~/Documents/BetterMac/ssh_profiles.enc` so profiles survive reinstalls.
   - 1-click **Import** from **WindTerm** (`~/.wind/profiles/.../user.sessions`) and **`~/.ssh/config`**.
   - **SSH** opens directly in **Terminal.app** with auto-login (`SSH_ASKPASS_REQUIRE=force` + `StrictHostKeyChecking=accept-new`).
   - **SFTP / FTP** mini file browser using native `/usr/bin/sftp` & `curl` with Upload and `NSSavePanel` Download location picker.
@@ -81,7 +81,7 @@ swift test
 # Build BetterMac.app (arm64 release)
 ./build.sh
 
-# Build BetterMac.app + BetterMac-0.0.4-arm64.dmg installer (add --intel for x86_64)
+# Build BetterMac.app + BetterMac-0.0.5-arm64.dmg installer (add --intel for x86_64)
 ./build.sh --dmg
 
 # Uninstall BetterMac & restore native macOS Dock/Menu Bar

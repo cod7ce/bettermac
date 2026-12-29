@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 import Security
 import SmoothMacCore
 
@@ -440,9 +441,38 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    // MARK: - Persistence & Keychain
+    // MARK: - Encrypted Persistence (~/Documents/BetterMac/ssh_profiles.enc)
+
+    static var vaultDirectoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/BetterMac", isDirectory: true)
+    }
+
+    static var vaultFileURL: URL {
+        vaultDirectoryURL.appendingPathComponent("ssh_profiles.enc")
+    }
+
+    private static func machineSeed() -> String {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        if service != 0 {
+            defer { IOObjectRelease(service) }
+            if let uuid = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
+               !uuid.isEmpty {
+                return uuid
+            }
+        }
+        return "BetterMac-\(NSUserName())"
+    }
 
     private func loadProfiles() {
+        let seed = Self.machineSeed()
+        if let encrypted = try? Data(contentsOf: Self.vaultFileURL),
+           let decrypted = try? RemoteProfileVault.decrypt(data: encrypted, machineSeed: seed) {
+            profiles = decrypted
+            return
+        }
+
+        // One-time migration from legacy UserDefaults + Keychain into encrypted ~/Documents/BetterMac/ssh_profiles.enc
         guard let data = defaults.data(forKey: Self.profilesKey),
               var decoded = try? JSONDecoder().decode([RemoteProfile].self, from: data) else {
             return
@@ -451,11 +481,27 @@ final class RemoteController: ObservableObject {
             decoded[idx].password = Self.loadPassword(for: decoded[idx].id)
         }
         profiles = decoded
+        if !decoded.isEmpty {
+            persistProfiles()
+        }
     }
 
     private func persistProfiles() {
-        if let data = try? JSONEncoder().encode(profiles) {
-            defaults.set(data, forKey: Self.profilesKey)
+        let fm = FileManager.default
+        let dir = Self.vaultDirectoryURL
+        let file = Self.vaultFileURL
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let encrypted = try RemoteProfileVault.encrypt(profiles: profiles, machineSeed: Self.machineSeed())
+            try encrypted.write(to: file, options: [.atomic])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            // Keep legacy metadata in sync only without passwords (or remove stale legacy key)
+            defaults.removeObject(forKey: Self.profilesKey)
+        } catch {
+            // Fallback to UserDefaults if Documents folder access is denied
+            if let data = try? JSONEncoder().encode(profiles) {
+                defaults.set(data, forKey: Self.profilesKey)
+            }
         }
     }
 

@@ -73,9 +73,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.0.4</string>
+    <string>0.0.5</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>5</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -97,7 +97,7 @@ echo "Built $PWD/$APP_DIR successfully."
 
 # Package drag-and-drop macOS installer DMG only when --dmg is explicitly passed
 if [ "$MAKE_DMG" = true ]; then
-    DMG_NAME="BetterMac-0.0.4-${ARCH}.dmg"
+    DMG_NAME="BetterMac-0.0.5-${ARCH}.dmg"
     STAGING_DIR=$(mktemp -d)
     cp -R "$APP_DIR" "$STAGING_DIR/"
     ln -s /Applications "$STAGING_DIR/Applications"

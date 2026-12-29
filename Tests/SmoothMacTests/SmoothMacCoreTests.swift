@@ -437,4 +437,27 @@ struct RemoteClientTests {
         #expect(sections.map(\.name) == ["Dev", "Prod", "General"])
         #expect(sections[1].profiles.map(\.name) == ["App", "DB"])
     }
+
+    @Test("RemoteProfileVault encrypts SSH profiles with AES-256-GCM and rejects wrong key")
+    func encryptedVaultRoundTrip() throws {
+        let profiles = [
+            RemoteProfile(name: "Prod DB", group: "Prod", proto: .ssh, host: "10.20.30.40", port: "2222", username: "root", keyPath: "~/.ssh/id_ed25519", remotePath: "/var/www", password: "ultra-secret-password")
+        ]
+        let encrypted = try RemoteProfileVault.encrypt(profiles: profiles, machineSeed: "MAC-UUID-1234")
+        let rawText = String(decoding: encrypted, as: UTF8.self)
+        #expect(rawText.contains("AES-256-GCM"))
+        #expect(!rawText.contains("ultra-secret-password"))
+        #expect(!rawText.contains("10.20.30.40"))
+        #expect(!rawText.contains("Prod DB"))
+
+        let decrypted = try RemoteProfileVault.decrypt(data: encrypted, machineSeed: "MAC-UUID-1234")
+        #expect(decrypted.count == 1)
+        #expect(decrypted[0].name == "Prod DB")
+        #expect(decrypted[0].host == "10.20.30.40")
+        #expect(decrypted[0].password == "ultra-secret-password")
+
+        #expect(throws: Error.self) {
+            _ = try RemoteProfileVault.decrypt(data: encrypted, machineSeed: "WRONG-UUID")
+        }
+    }
 }
