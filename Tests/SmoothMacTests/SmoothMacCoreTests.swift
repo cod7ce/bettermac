@@ -250,6 +250,36 @@ struct SmoothMacCoreTests {
         #expect(!res.networks[1].isSecured && !res.networks[1].isKnown)
         #expect(res.networks[2].isSecured && !res.networks[2].isKnown)
     }
+
+    @Test("CalculatorEngine performs arithmetic, chaining, percent, and divide-by-zero safely")
+    func calculatorEngineOperations() {
+        var calc = CalculatorEngine()
+        calc.inputDigit("1")
+        calc.inputDigit("2")
+        calc.selectOperator(.multiply)
+        calc.inputDigit("4")
+        calc.evaluate()
+        #expect(calc.display == "48")
+
+        calc.selectOperator(.divide)
+        calc.inputDigit("0")
+        calc.evaluate()
+        #expect(calc.display == "Error")
+
+        calc.inputDigit("5")
+        calc.inputDigit("0")
+        calc.percent()
+        #expect(calc.display == "0.5")
+
+        calc.clearAll()
+        calc.inputDigit("9")
+        calc.toggleSign()
+        calc.selectOperator(.add)
+        calc.inputDigit("1")
+        calc.inputDigit("4")
+        calc.evaluate()
+        #expect(calc.display == "5")
+    }
 }
 
 @Suite("VPN")

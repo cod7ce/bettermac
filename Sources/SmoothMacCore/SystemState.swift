@@ -145,6 +145,7 @@ public enum ActivePopover: String, Equatable, Sendable {
     case trayApps
     case quickSettings
     case windowPreview
+    case calculator
 }
 
 public struct LaunchableApp: Identifiable, Hashable, Sendable {
@@ -570,5 +571,153 @@ public enum SpacesParser {
             desktops[0] = DesktopSpace(id: desktops[0].id, index: 1, isCurrent: true)
         }
         return desktops
+    }
+}
+
+public enum CalculatorOp: String, Equatable, Sendable {
+    case add = "+"
+    case subtract = "−"
+    case multiply = "×"
+    case divide = "÷"
+}
+
+public struct CalculatorEngine: Equatable, Sendable {
+    public private(set) var display: String = "0"
+    public private(set) var expression: String = ""
+    public private(set) var pendingOp: CalculatorOp? = nil
+
+    private var accumulator: Double? = nil
+    private var shouldResetDisplay: Bool = false
+
+    public init() {}
+
+    public var isAllClear: Bool {
+        display == "0" && accumulator == nil && pendingOp == nil
+    }
+
+    public mutating func inputDigit(_ digit: String) {
+        if display == "Error" { clearAll() }
+        if shouldResetDisplay {
+            display = digit
+            shouldResetDisplay = false
+        } else if display == "0" {
+            display = digit
+        } else if display.count < 14 {
+            display += digit
+        }
+    }
+
+    public mutating func inputDecimal() {
+        if display == "Error" { clearAll() }
+        if shouldResetDisplay {
+            display = "0."
+            shouldResetDisplay = false
+        } else if !display.contains(".") {
+            display += "."
+        }
+    }
+
+    public mutating func backspace() {
+        if display == "Error" || shouldResetDisplay {
+            display = "0"
+            shouldResetDisplay = false
+            return
+        }
+        if display.count <= 1 || (display.count == 2 && display.hasPrefix("-")) {
+            display = "0"
+        } else {
+            display.removeLast()
+        }
+    }
+
+    public mutating func toggleSign() {
+        guard display != "Error", let val = Double(display), val != 0 else { return }
+        display = Self.format(-val)
+    }
+
+    public mutating func percent() {
+        guard display != "Error", let val = Double(display) else { return }
+        display = Self.format(val / 100.0)
+        shouldResetDisplay = true
+    }
+
+    public mutating func selectOperator(_ op: CalculatorOp) {
+        guard display != "Error" else { return }
+        let current = Double(display) ?? 0
+        if let prevOp = pendingOp, let acc = accumulator, !shouldResetDisplay {
+            if let result = Self.apply(prevOp, acc, current) {
+                accumulator = result
+                display = Self.format(result)
+            } else {
+                setError()
+                return
+            }
+        } else {
+            accumulator = current
+        }
+        pendingOp = op
+        expression = "\(Self.format(accumulator ?? current)) \(op.rawValue)"
+        shouldResetDisplay = true
+    }
+
+    public mutating func evaluate() {
+        guard display != "Error", let op = pendingOp, let acc = accumulator else { return }
+        let rhs = Double(display) ?? 0
+        expression = "\(Self.format(acc)) \(op.rawValue) \(Self.format(rhs)) ="
+        if let result = Self.apply(op, acc, rhs) {
+            display = Self.format(result)
+            accumulator = nil
+            pendingOp = nil
+            shouldResetDisplay = true
+        } else {
+            setError()
+        }
+    }
+
+    public mutating func clear() {
+        if display != "0" && !shouldResetDisplay {
+            display = "0"
+        } else {
+            clearAll()
+        }
+    }
+
+    public mutating func clearAll() {
+        display = "0"
+        expression = ""
+        accumulator = nil
+        pendingOp = nil
+        shouldResetDisplay = false
+    }
+
+    private mutating func setError() {
+        display = "Error"
+        expression = ""
+        accumulator = nil
+        pendingOp = nil
+        shouldResetDisplay = true
+    }
+
+    private static func apply(_ op: CalculatorOp, _ lhs: Double, _ rhs: Double) -> Double? {
+        let res: Double
+        switch op {
+        case .add: res = lhs + rhs
+        case .subtract: res = lhs - rhs
+        case .multiply: res = lhs * rhs
+        case .divide:
+            guard rhs != 0 else { return nil }
+            res = lhs / rhs
+        }
+        return res.isFinite ? res : nil
+    }
+
+    public static func format(_ value: Double) -> String {
+        if !value.isFinite { return "Error" }
+        let normalized = abs(value) < 1e-12 ? 0.0 : value
+        if normalized == floor(normalized) && abs(normalized) < 1e12 {
+            return String(format: "%.0f", normalized)
+        }
+        let formatted = String(format: "%.10g", normalized)
+        return formatted
     }
 }

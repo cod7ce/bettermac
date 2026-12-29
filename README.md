@@ -30,6 +30,7 @@
 - **Desktop Control (Spaces):**
   - Switch desktops (`‹` / `›` or click any desktop card), **add** or **delete** desktops, open Mission Control, and **rename** each desktop (persisted across sessions).
 - **Apple Silicon Monitor:** Live **CPU %** and **RAM %** circular progress rings with quick access to Activity Monitor.
+- **Calculator:** Built-in Liquid Glass calculator popover on the bottom dock with expression preview, chaining, percent/sign keys, and 1-click Copy result.
 - **Tray & Quick Settings:**
   - **Background Tray Icons (`^`):** Detects all running menu bar background apps (`kCGStatusWindowLevel`) so you can open or quit them even when the native macOS menu bar is hidden.
   - **Quick Settings:** Live Wi-Fi status, **connected Bluetooth devices** (with 1-click Connect/Disconnect), interactive Volume slider + mute, and Battery percentage/charging status.
@@ -79,7 +80,7 @@ swift test
 # Build BetterMac.app (arm64 release)
 ./build.sh
 
-# Build BetterMac.app + BetterMac-0.0.2-arm64.dmg installer (includes Uninstall BetterMac.command)
+# Build BetterMac.app + BetterMac-0.0.3-arm64.dmg installer (includes Uninstall BetterMac.command)
 ./build.sh --dmg
 
 # Uninstall BetterMac & restore native macOS Dock/Menu Bar
