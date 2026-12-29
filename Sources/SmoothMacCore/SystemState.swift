@@ -690,6 +690,45 @@ public struct CalculatorEngine: Equatable, Sendable {
         shouldResetDisplay = false
     }
 
+    /// Handles a keyboard character or control key. Returns true if consumed.
+    @discardableResult
+    public mutating func handleKey(_ key: String) -> Bool {
+        switch key {
+        case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+            inputDigit(key)
+            return true
+        case ".", ",":
+            inputDecimal()
+            return true
+        case "+":
+            selectOperator(.add)
+            return true
+        case "-":
+            selectOperator(.subtract)
+            return true
+        case "*", "x", "X":
+            selectOperator(.multiply)
+            return true
+        case "/":
+            selectOperator(.divide)
+            return true
+        case "%":
+            percent()
+            return true
+        case "=", "\r", "\n":
+            evaluate()
+            return true
+        case "\u{7f}", "\u{08}":
+            backspace()
+            return true
+        case "c", "C":
+            clear()
+            return true
+        default:
+            return false
+        }
+    }
+
     private mutating func setError() {
         display = "Error"
         expression = ""
@@ -719,5 +758,79 @@ public struct CalculatorEngine: Equatable, Sendable {
         }
         let formatted = String(format: "%.10g", normalized)
         return formatted
+    }
+}
+
+public struct AppUpdateInfo: Equatable, Sendable {
+    public let version: String
+    public let downloadURL: String
+    public let releaseURL: String
+    public let notes: String
+
+    public init(version: String, downloadURL: String, releaseURL: String, notes: String = "") {
+        self.version = version
+        self.downloadURL = downloadURL
+        self.releaseURL = releaseURL
+        self.notes = notes
+    }
+}
+
+public enum AppUpdateHelper {
+    public static var preferredAssetArch: String {
+        #if arch(x86_64)
+        return "x86_64"
+        #else
+        return "arm64"
+        #endif
+    }
+
+    public static func normalizeVersion(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+    }
+
+    /// Returns true if `candidate` is strictly newer than `current` using numeric semver comparison.
+    public static func isNewerVersion(_ candidate: String, than current: String) -> Bool {
+        let lhs = normalizeVersion(candidate).split(separator: ".").map { Int($0) ?? 0 }
+        let rhs = normalizeVersion(current).split(separator: ".").map { Int($0) ?? 0 }
+        let count = max(lhs.count, rhs.count)
+        guard count > 0 else { return false }
+        for i in 0..<count {
+            let a = i < lhs.count ? lhs[i] : 0
+            let b = i < rhs.count ? rhs[i] : 0
+            if a != b { return a > b }
+        }
+        return false
+    }
+
+    /// Parses GitHub `/releases/latest` JSON and returns an update if newer and a matching DMG asset exists.
+    public static func parseLatestReleaseJSON(
+        _ data: Data,
+        currentVersion: String,
+        arch: String = preferredAssetArch
+    ) -> AppUpdateInfo? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = root["tag_name"] as? String else {
+            return nil
+        }
+        let cleanVersion = normalizeVersion(tag)
+        guard isNewerVersion(cleanVersion, than: currentVersion) else { return nil }
+
+        let assets = (root["assets"] as? [[String: Any]]) ?? []
+        let dmgAssets: [(name: String, url: String)] = assets.compactMap { asset in
+            guard let name = asset["name"] as? String,
+                  let url = asset["browser_download_url"] as? String,
+                  name.lowercased().hasSuffix(".dmg") else { return nil }
+            return (name, url)
+        }
+
+        let matched = dmgAssets.first(where: { $0.name.lowercased().contains(arch.lowercased()) })
+            ?? dmgAssets.first(where: { $0.name.lowercased().contains("universal") })
+            ?? (arch == "arm64" ? dmgAssets.first : nil)
+
+        guard let asset = matched else { return nil }
+        let releaseURL = (root["html_url"] as? String) ?? "https://github.com/gibsmon/bettermac/releases"
+        let notes = ((root["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return AppUpdateInfo(version: cleanVersion, downloadURL: asset.url, releaseURL: releaseURL, notes: notes)
     }
 }

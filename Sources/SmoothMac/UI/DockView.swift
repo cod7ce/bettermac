@@ -103,18 +103,26 @@ struct SmoothDockBarView: View {
             Button {
                 store.togglePopover(.settings, anchorX: anchors[.settings])
             } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(store.activePopover == .settings ? Color.accentColor : store.theme.secondaryText)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        store.activePopover == .settings ? store.theme.chipBackground : Color.clear,
-                        in: Circle()
-                    )
-                    .background(anchorTracker(for: .settings))
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(store.activePopover == .settings ? Color.accentColor : store.theme.secondaryText)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            store.activePopover == .settings ? store.theme.chipBackground : Color.clear,
+                            in: Circle()
+                        )
+                    if store.availableUpdate != nil {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 7, height: 7)
+                            .offset(x: -3, y: 3)
+                    }
+                }
+                .background(anchorTracker(for: .settings))
             }
             .buttonStyle(.plain)
-            .help("BetterMac Settings")
+            .help(store.availableUpdate.map { "BetterMac Settings (v\($0.version) available)" } ?? "BetterMac Settings")
         }
         .padding(.horizontal, 8)
         .frame(height: 46)
@@ -428,6 +436,7 @@ struct SmoothPopoverOverlayView: View {
     @State private var wifiPasswordDraft: String = ""
     @State private var calc = CalculatorEngine()
     @State private var calcCopied: Bool = false
+    @State private var calcKeyMonitor: Any? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -839,6 +848,58 @@ struct SmoothPopoverOverlayView: View {
                 )
             }
             .buttonStyle(.plain)
+
+            // Software Update (GitHub Releases Auto-Updater)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: store.availableUpdate != nil ? "arrow.down.circle.fill" : "checkmark.seal.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(store.availableUpdate != nil ? Color.green : store.theme.secondaryText)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("BetterMac v\(store.currentAppVersion)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        if !store.updateStatus.isEmpty {
+                            Text(store.updateStatus)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(store.availableUpdate != nil ? Color.green : store.theme.secondaryText)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    if store.isCheckingUpdate || store.isInstallingUpdate {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Check") {
+                            store.checkForUpdates(manual: true)
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(store.theme.chipBackground, in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let update = store.availableUpdate {
+                    Button {
+                        store.installAvailableUpdate()
+                    } label: {
+                        Label(
+                            store.isInstallingUpdate ? "Updating..." : "Update to v\(update.version) & Relaunch",
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isInstallingUpdate)
+                }
+            }
+            .padding(10)
+            .background(store.theme.chipBackground.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if !store.isAccessibilityGranted {
                 Button {
@@ -1911,6 +1972,60 @@ struct SmoothPopoverOverlayView: View {
                 calcKey(".") { calc.inputDecimal() }
                 calcKey("=", style: .equals) { calc.evaluate() }
             }
+        }
+        .onAppear {
+            installCalculatorKeyMonitor()
+        }
+        .onDisappear {
+            removeCalculatorKeyMonitor()
+        }
+    }
+
+    private func installCalculatorKeyMonitor() {
+        removeCalculatorKeyMonitor()
+        calcKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard store.activePopover == .calculator else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Cmd+C copies the current calculator result
+            if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(calc.display, forType: .string)
+                calcCopied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    calcCopied = false
+                }
+                return nil
+            }
+            // Escape: clear if non-empty, or close popover if already AC
+            if event.keyCode == 53 {
+                if calc.isAllClear {
+                    store.closePopover()
+                } else {
+                    calc.clearAll()
+                }
+                return nil
+            }
+            // Backspace (keyCode 51) or Forward Delete (117)
+            if event.keyCode == 51 || event.keyCode == 117 {
+                calc.backspace()
+                return nil
+            }
+            // Return (36) or Numpad Enter (76)
+            if event.keyCode == 36 || event.keyCode == 76 {
+                calc.evaluate()
+                return nil
+            }
+            if let chars = event.characters, !chars.isEmpty, calc.handleKey(chars) {
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeCalculatorKeyMonitor() {
+        if let monitor = calcKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            calcKeyMonitor = nil
         }
     }
 

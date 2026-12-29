@@ -601,6 +601,11 @@ final class SmoothStore: ObservableObject {
     @Published var screenshotTarget: ScreenshotTarget = .desktop
     @Published var isAccessibilityGranted: Bool = false
     @Published var accessibilityHint: String? = nil
+    @Published var currentAppVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.3"
+    @Published var availableUpdate: AppUpdateInfo? = nil
+    @Published var updateStatus: String = ""
+    @Published var isCheckingUpdate: Bool = false
+    @Published var isInstallingUpdate: Bool = false
 
     // Quick countdown timer (Dynamic Island style)
     @Published var timerRemaining: Int = 0
@@ -637,6 +642,7 @@ final class SmoothStore: ObservableObject {
     var onLauncherFocusChanged: ((Bool) -> Void)?
     private var pollTimer: Timer?
     private var clockTimer: Timer?
+    private var updateTimer: Timer?
     private let probeQueue = DispatchQueue(label: "com.smoothmac.probes", qos: .utility)
 
     init() {
@@ -692,6 +698,7 @@ final class SmoothStore: ObservableObject {
         if showPrayerTimes {
             fetchPrayerTimes()
         }
+        scheduleAutoUpdateChecks()
     }
 
     func toggleShowPrayerTimes() {
@@ -1194,7 +1201,7 @@ final class SmoothStore: ObservableObject {
             activePopover = target
         }
         onDockPopoverChanged?(activePopover != nil)
-        onLauncherFocusChanged?(activePopover == .launcher)
+        onLauncherFocusChanged?(activePopover == .launcher || activePopover == .calculator)
     }
 
     func closePopover() {
@@ -2032,6 +2039,155 @@ final class SmoothStore: ObservableObject {
             NSWorkspace.shared.open(url)
         }
         closePopover()
+    }
+
+    // MARK: - In-App Auto-Update (GitHub Releases)
+
+    private func scheduleAutoUpdateChecks() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            self?.checkForUpdates(manual: false)
+        }
+        updateTimer?.invalidate()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkForUpdates(manual: false)
+            }
+        }
+    }
+
+    func checkForUpdates(manual: Bool = true) {
+        guard !isCheckingUpdate, !isInstallingUpdate else { return }
+        isCheckingUpdate = true
+        if manual {
+            updateStatus = "Checking for updates..."
+        }
+        let current = currentAppVersion
+        let arch = AppUpdateHelper.preferredAssetArch
+        guard let url = URL(string: "https://api.github.com/repos/gibsmon/bettermac/releases/latest") else {
+            isCheckingUpdate = false
+            return
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("BetterMac/\(current)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 12
+
+        Task { [weak self] in
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let self else { return }
+                self.isCheckingUpdate = false
+                guard statusCode == 200 else {
+                    if manual { self.updateStatus = "Update check failed (HTTP \(statusCode))." }
+                    return
+                }
+                let parsed = AppUpdateHelper.parseLatestReleaseJSON(data, currentVersion: current, arch: arch)
+                self.availableUpdate = parsed
+                if let update = parsed {
+                    self.updateStatus = "v\(update.version) available"
+                } else if manual {
+                    self.updateStatus = "You're up to date (v\(current))"
+                } else {
+                    self.updateStatus = ""
+                }
+            } catch {
+                guard let self else { return }
+                self.isCheckingUpdate = false
+                if manual { self.updateStatus = "Could not reach GitHub." }
+            }
+        }
+    }
+
+    func installAvailableUpdate() {
+        guard let update = availableUpdate, !isInstallingUpdate,
+              let downloadURL = URL(string: update.downloadURL) else { return }
+        isInstallingUpdate = true
+        updateStatus = "Downloading v\(update.version)..."
+
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let bundlePath = Bundle.main.bundlePath
+        let targetAppPath = bundlePath.hasSuffix(".app") ? bundlePath : "/Applications/BetterMac.app"
+
+        Task { [weak self] in
+            let workDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("BetterMacUpdate-\(UUID().uuidString)", isDirectory: true)
+            let dmgURL = workDir.appendingPathComponent("update.dmg")
+            let mountDir = workDir.appendingPathComponent("mnt", isDirectory: true)
+            let scriptURL = workDir.appendingPathComponent("apply_update.sh")
+
+            do {
+                try FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
+                let (tempFile, response) = try await URLSession.shared.download(from: downloadURL)
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard statusCode == 200 else {
+                    throw NSError(domain: "BetterMacUpdate", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "Download failed (HTTP \(statusCode))."])
+                }
+                if FileManager.default.fileExists(atPath: dmgURL.path) {
+                    try FileManager.default.removeItem(at: dmgURL)
+                }
+                try FileManager.default.moveItem(at: tempFile, to: dmgURL)
+
+                self?.updateStatus = "Installing v\(update.version)..."
+
+                try await Task.detached(priority: .userInitiated) {
+                    let fm = FileManager.default
+                    let attachOut = SystemProbes.runProcess("/usr/bin/hdiutil", [
+                        "attach", dmgURL.path, "-nobrowse", "-quiet", "-mountpoint", mountDir.path
+                    ])
+                    let newAppPath = mountDir.appendingPathComponent("BetterMac.app").path
+                    guard fm.fileExists(atPath: newAppPath) else {
+                        _ = SystemProbes.runProcess("/usr/bin/hdiutil", ["detach", mountDir.path, "-quiet"])
+                        throw NSError(domain: "BetterMacUpdate", code: 2, userInfo: [NSLocalizedDescriptionKey: "BetterMac.app not found in DMG. \(attachOut)"])
+                    }
+
+                    func shQuote(_ s: String) -> String {
+                        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                    }
+
+                    let script = """
+                    #!/bin/sh
+                    PID=\(currentPID)
+                    SRC=\(shQuote(newAppPath))
+                    TARGET=\(shQuote(targetAppPath))
+                    MNT=\(shQuote(mountDir.path))
+                    WORK=\(shQuote(workDir.path))
+
+                    i=0
+                    while kill -0 "$PID" 2>/dev/null && [ $i -lt 50 ]; do
+                        sleep 0.2
+                        i=$((i + 1))
+                    done
+
+                    if rm -rf "$TARGET" 2>/dev/null && /usr/bin/ditto "$SRC" "$TARGET" 2>/dev/null; then
+                        :
+                    else
+                        /usr/bin/osascript -e "do shell script \\"rm -rf '$TARGET' && /usr/bin/ditto '$SRC' '$TARGET'\\" with administrator privileges"
+                    fi
+
+                    /usr/bin/hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true
+                    rm -rf "$WORK" >/dev/null 2>&1 || true
+                    /usr/bin/open "$TARGET"
+                    """
+                    try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+                    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+                    let launcher = Process()
+                    launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    launcher.arguments = [scriptURL.path]
+                    launcher.standardOutput = FileHandle.nullDevice
+                    launcher.standardError = FileHandle.nullDevice
+                    try launcher.run()
+                }.value
+
+                NSApp.terminate(nil)
+            } catch {
+                try? FileManager.default.removeItem(at: workDir)
+                guard let self else { return }
+                self.isInstallingUpdate = false
+                self.updateStatus = "Update failed: \(error.localizedDescription)"
+            }
+        }
     }
 
     // MARK: - macOS Apple Menu Actions (About, Settings, Sleep, Restart, Shut Down, Lock, Log Out)

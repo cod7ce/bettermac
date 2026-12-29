@@ -279,6 +279,46 @@ struct SmoothMacCoreTests {
         calc.inputDigit("4")
         calc.evaluate()
         #expect(calc.display == "5")
+
+        // Keyboard input handling
+        calc.clearAll()
+        for ch in ["2", "5", "*", "4", "\r"] {
+            let handled = calc.handleKey(ch)
+            #expect(handled)
+        }
+        #expect(calc.display == "100")
+        let bs = calc.handleKey("\u{7f}")
+        #expect(bs)
+        #expect(calc.display == "0")
+    }
+
+    @Test("AppUpdateHelper compares semver and selects matching arch DMG asset")
+    func appUpdateHelperParsing() {
+        #expect(AppUpdateHelper.isNewerVersion("v0.0.4", than: "0.0.3"))
+        #expect(AppUpdateHelper.isNewerVersion("0.1.0", than: "0.0.9"))
+        #expect(!AppUpdateHelper.isNewerVersion("v0.0.3", than: "0.0.3"))
+        #expect(!AppUpdateHelper.isNewerVersion("0.0.2", than: "0.0.3"))
+
+        let json = """
+        {
+          "tag_name": "v0.0.4",
+          "html_url": "https://github.com/gibsmon/bettermac/releases/tag/v0.0.4",
+          "body": "Auto-update & keyboard calculator",
+          "assets": [
+            { "name": "BetterMac-0.0.4-arm64.dmg", "browser_download_url": "https://example.com/arm64.dmg" },
+            { "name": "BetterMac-0.0.4-x86_64.dmg", "browser_download_url": "https://example.com/x86_64.dmg" }
+          ]
+        }
+        """
+        let armUpdate = AppUpdateHelper.parseLatestReleaseJSON(Data(json.utf8), currentVersion: "0.0.3", arch: "arm64")
+        #expect(armUpdate?.version == "0.0.4")
+        #expect(armUpdate?.downloadURL == "https://example.com/arm64.dmg")
+
+        let intelUpdate = AppUpdateHelper.parseLatestReleaseJSON(Data(json.utf8), currentVersion: "0.0.3", arch: "x86_64")
+        #expect(intelUpdate?.downloadURL == "https://example.com/x86_64.dmg")
+
+        let sameVersion = AppUpdateHelper.parseLatestReleaseJSON(Data(json.utf8), currentVersion: "0.0.4", arch: "arm64")
+        #expect(sameVersion == nil)
     }
 }
 

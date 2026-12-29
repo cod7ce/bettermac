@@ -30,7 +30,7 @@
 - **Desktop Control (Spaces):**
   - Switch desktops (`‹` / `›` or click any desktop card), **add** or **delete** desktops, open Mission Control, and **rename** each desktop (persisted across sessions).
 - **Apple Silicon Monitor:** Live **CPU %** and **RAM %** circular progress rings with quick access to Activity Monitor.
-- **Calculator:** Built-in Liquid Glass calculator popover on the bottom dock with expression preview, chaining, percent/sign keys, and 1-click Copy result.
+- **Calculator:** Built-in Liquid Glass calculator popover on the bottom dock with full keyboard typing (`0-9`, operators, `Enter`, `Backspace`, `Esc`, `⌘C`), expression preview, and 1-click Copy result.
 - **Tray & Quick Settings:**
   - **Background Tray Icons (`^`):** Detects all running menu bar background apps (`kCGStatusWindowLevel`) so you can open or quit them even when the native macOS menu bar is hidden.
   - **Quick Settings:** Live Wi-Fi status, **connected Bluetooth devices** (with 1-click Connect/Disconnect), interactive Volume slider + mute, and Battery percentage/charging status.
@@ -63,6 +63,7 @@
 - **Hide / Restore Native macOS Bars:** 1-click auto-hide for macOS Dock (`autohide-delay`) and Menu Bar, plus safe **Restore Defaults** on Quit.
 - **Lock Top Bar Hover:** Optional HID-level cursor guard to prevent the native menu bar from dropping on top-edge hover.
 - **Start at Login (Auto-Boot):** Native `SMAppService.mainApp` registration toggle in Settings.
+- **In-App Auto-Update:** Automatically checks GitHub Releases for newer versions (`arm64` & `x86_64`) and updates in-place with 1-click **Update & Relaunch**.
 
 ---
 
@@ -80,7 +81,7 @@ swift test
 # Build BetterMac.app (arm64 release)
 ./build.sh
 
-# Build BetterMac.app + BetterMac-0.0.3-arm64.dmg installer (includes Uninstall BetterMac.command)
+# Build BetterMac.app + BetterMac-0.0.4-arm64.dmg installer (add --intel for x86_64)
 ./build.sh --dmg
 
 # Uninstall BetterMac & restore native macOS Dock/Menu Bar
