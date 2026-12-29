@@ -372,6 +372,30 @@ struct VPNTests {
         #expect(decoded.password.isEmpty)
         #expect(decoded.otp.isEmpty)
     }
+
+    @Test("VPNProfileVault encrypts VPN profiles with AES-256-GCM and omits ephemeral OTP")
+    func vpnVaultRoundTrip() throws {
+        let profiles = [
+            VPNProfile(name: "Office VPN", host: "vpn.office.id", port: "443", username: "gibs", password: "vpn-secret-password", otp: "123456", trustedCert: "deadbeef", useSSO: false)
+        ]
+        let encrypted = try VPNProfileVault.encrypt(profiles: profiles, machineSeed: "MAC-UUID-9999")
+        let rawText = String(decoding: encrypted, as: UTF8.self)
+        #expect(rawText.contains("AES-256-GCM"))
+        #expect(!rawText.contains("vpn-secret-password"))
+        #expect(!rawText.contains("vpn.office.id"))
+        #expect(!rawText.contains("123456"))
+
+        let decrypted = try VPNProfileVault.decrypt(data: encrypted, machineSeed: "MAC-UUID-9999")
+        #expect(decrypted.count == 1)
+        #expect(decrypted[0].name == "Office VPN")
+        #expect(decrypted[0].password == "vpn-secret-password")
+        #expect(decrypted[0].trustedCert == "deadbeef")
+        #expect(decrypted[0].otp.isEmpty)
+
+        #expect(throws: Error.self) {
+            _ = try VPNProfileVault.decrypt(data: encrypted, machineSeed: "WRONG-SEED")
+        }
+    }
 }
 
 @Suite("RemoteClient")

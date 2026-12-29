@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct VPNProfile: Identifiable, Codable, Equatable, Sendable {
@@ -94,5 +95,87 @@ public struct VPNLogStatus: Equatable, Sendable {
             awaitingOTP = false
         }
         if exited { connected = false }
+    }
+}
+
+public enum VPNProfileVault {
+    private struct VaultRecord: Codable {
+        let id: UUID
+        let name: String
+        let host: String
+        let port: String
+        let username: String
+        let password: String
+        let trustedCert: String
+        let useSSO: Bool
+
+        init(from p: VPNProfile) {
+            self.id = p.id
+            self.name = p.name
+            self.host = p.host
+            self.port = p.port
+            self.username = p.username
+            self.password = p.password
+            self.trustedCert = p.trustedCert
+            self.useSSO = p.useSSO
+        }
+
+        func toProfile() -> VPNProfile {
+            VPNProfile(
+                id: id,
+                name: name,
+                host: host,
+                port: port,
+                username: username,
+                password: password,
+                otp: "",
+                trustedCert: trustedCert,
+                useSSO: useSSO
+            )
+        }
+    }
+
+    private struct Envelope: Codable {
+        let version: Int
+        let cipher: String
+        let payload: String
+    }
+
+    private static func deriveKey(seed: String) -> SymmetricKey {
+        let input = SymmetricKey(data: Data(seed.utf8))
+        return HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: input,
+            salt: Data("com.bettermac.vpn.vault.v1".utf8),
+            info: Data("vpn_profiles".utf8),
+            outputByteCount: 32
+        )
+    }
+
+    /// Encrypts VPN profiles (including passwords & trustedCert, excluding ephemeral OTP) with AES-256-GCM.
+    public static func encrypt(profiles: [VPNProfile], machineSeed: String) throws -> Data {
+        let records = profiles.map(VaultRecord.init(from:))
+        let plaintext = try JSONEncoder().encode(records)
+        let key = deriveKey(seed: machineSeed)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        guard let combined = sealed.combined else {
+            throw NSError(domain: "BetterMacVault", code: 1, userInfo: [NSLocalizedDescriptionKey: "Encryption failed."])
+        }
+        let envelope = Envelope(version: 1, cipher: "AES-256-GCM", payload: combined.base64EncodedString())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(envelope)
+    }
+
+    /// Decrypts AES-256-GCM vault data back into full `VPNProfile` items.
+    public static func decrypt(data: Data, machineSeed: String) throws -> [VPNProfile] {
+        let envelope = try JSONDecoder().decode(Envelope.self, from: data)
+        guard let combined = Data(base64Encoded: envelope.payload) else {
+            throw NSError(domain: "BetterMacVault", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid vault payload."])
+        }
+        let key = deriveKey(seed: machineSeed)
+        let box = try AES.GCM.SealedBox(combined: combined)
+        let plaintext = try AES.GCM.open(box, using: key)
+        let records = try JSONDecoder().decode([VaultRecord].self, from: plaintext)
+        return records.map { $0.toProfile() }
     }
 }

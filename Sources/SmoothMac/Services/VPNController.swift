@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IOKit
 import Security
 import SmoothMacCore
 
@@ -291,15 +292,47 @@ final class VPNController: ObservableObject {
         }
     }
 
-    // MARK: - Persistence & Keychain
+    // MARK: - Encrypted Persistence (~/Documents/BetterMac/vpn_profiles.enc)
+
+    static var vaultDirectoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/BetterMac", isDirectory: true)
+    }
+
+    static var vaultFileURL: URL {
+        vaultDirectoryURL.appendingPathComponent("vpn_profiles.enc")
+    }
+
+    private static func machineSeed() -> String {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        if service != 0 {
+            defer { IOObjectRelease(service) }
+            if let uuid = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
+               !uuid.isEmpty {
+                return uuid
+            }
+        }
+        return "BetterMac-\(NSUserName())"
+    }
 
     private func loadProfiles() {
+        let seed = Self.machineSeed()
+        if let encrypted = try? Data(contentsOf: Self.vaultFileURL),
+           let decrypted = try? VPNProfileVault.decrypt(data: encrypted, machineSeed: seed) {
+            profiles = decrypted
+            return
+        }
+
+        // One-time migration from legacy UserDefaults + Keychain into encrypted ~/Documents/BetterMac/vpn_profiles.enc
         if let data = defaults.data(forKey: Self.profilesKey),
            var decoded = try? JSONDecoder().decode([VPNProfile].self, from: data) {
             for idx in decoded.indices {
                 decoded[idx].password = Self.loadPassword(for: decoded[idx].id)
             }
             profiles = decoded
+            if !decoded.isEmpty {
+                persistProfiles()
+            }
         } else if let legacyHost = defaults.string(forKey: "SmoothMac.vpn.host"), !legacyHost.isEmpty {
             let migrated = VPNProfile(
                 name: legacyHost,
@@ -317,8 +350,19 @@ final class VPNController: ObservableObject {
     }
 
     private func persistProfiles() {
-        if let data = try? JSONEncoder().encode(profiles) {
-            defaults.set(data, forKey: Self.profilesKey)
+        let fm = FileManager.default
+        let dir = Self.vaultDirectoryURL
+        let file = Self.vaultFileURL
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let encrypted = try VPNProfileVault.encrypt(profiles: profiles, machineSeed: Self.machineSeed())
+            try encrypted.write(to: file, options: [.atomic])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            defaults.removeObject(forKey: Self.profilesKey)
+        } catch {
+            if let data = try? JSONEncoder().encode(profiles) {
+                defaults.set(data, forKey: Self.profilesKey)
+            }
         }
     }
 

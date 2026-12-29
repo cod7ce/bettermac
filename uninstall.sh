@@ -82,4 +82,4 @@ tccutil reset ScreenCapture com.bettermac.dock >/dev/null 2>&1 || true
 
 echo ""
 echo "BetterMac has been completely uninstalled."
-echo "Note: Encrypted SSH backup in ~/Documents/BetterMac/ was preserved."
+echo "Note: Encrypted SSH & VPN backups in ~/Documents/BetterMac/ were preserved."

@@ -51,7 +51,7 @@
 
 ### Developer Tools Built In
 - **Multi-VPN SSL (`openfortivpn`):**
-  - Save, edit, and delete multiple FortiGate SSL VPN profiles with per-profile passwords stored safely in **macOS Keychain**.
+  - Save, edit, and delete multiple FortiGate SSL VPN profiles stored encrypted (**AES-256-GCM**) in `~/Documents/BetterMac/vpn_profiles.enc` so profiles survive reinstalls.
   - Supports **concurrent multi-VPN tunnels**, **SSO/SAML**, and **interactive Email OTP** right after clicking Connect.
 - **SSH & SFTP / FTP Client:**
   - Unified **SSH / SFTP** config per server (plus pure **FTP**), organized into **collapsible WindTerm-style groups** (collapsed by default, auto-expanded on search), stored encrypted (**AES-256-GCM**) in `~/Documents/BetterMac/ssh_profiles.enc` so profiles survive reinstalls.
