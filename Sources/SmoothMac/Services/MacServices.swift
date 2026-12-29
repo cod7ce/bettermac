@@ -448,6 +448,104 @@ final class GlobalArrowChordMonitor: @unchecked Sendable {
     }
 }
 
+// MARK: - Nearby Bluetooth Scanner
+
+@MainActor
+final class BluetoothScanner: NSObject, IOBluetoothDeviceInquiryDelegate {
+    private var inquiry: IOBluetoothDeviceInquiry?
+    private var discoveredByAddress: [String: BluetoothDeviceInfo] = [:]
+    private var isScanning: Bool = false
+    var onUpdate: (([BluetoothDeviceInfo], Bool) -> Void)?
+
+    func startScan() {
+        stopScan()
+        discoveredByAddress = [:]
+        guard IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON else {
+            onUpdate?([], false)
+            return
+        }
+        isScanning = true
+        emitCurrent()
+        let inq = IOBluetoothDeviceInquiry(delegate: self)
+        inq?.inquiryLength = 8
+        inq?.updateNewDeviceNames = true
+        self.inquiry = inq
+        let status = inq?.start() ?? kIOReturnError
+        if status != kIOReturnSuccess {
+            isScanning = false
+            emitCurrent()
+        }
+    }
+
+    func stopScan() {
+        inquiry?.stop()
+        inquiry = nil
+        isScanning = false
+    }
+
+    func refreshConnected() {
+        emitCurrent()
+    }
+
+    private func emitCurrent() {
+        var merged = discoveredByAddress
+        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        for dev in paired where dev.isConnected() {
+            let addr = dev.addressString ?? ""
+            let name = dev.name ?? dev.nameOrAddress ?? addr
+            guard !addr.isEmpty, !name.isEmpty else { continue }
+            merged[addr] = BluetoothDeviceInfo(id: addr, name: name, isConnected: true, isPaired: true)
+        }
+        let sorted = merged.values.sorted { lhs, rhs in
+            if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
+            if lhs.isPaired != rhs.isPaired { return lhs.isPaired }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        onUpdate?(sorted, isScanning)
+    }
+
+    private func record(_ info: BluetoothDeviceInfo) {
+        discoveredByAddress[info.id] = info
+        emitCurrent()
+    }
+
+    private nonisolated static func makeInfo(from device: IOBluetoothDevice?) -> BluetoothDeviceInfo? {
+        guard let device,
+              let addr = device.addressString, !addr.isEmpty else { return nil }
+        let rawName = (device.name ?? device.nameOrAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = rawName.isEmpty ? addr : rawName
+        return BluetoothDeviceInfo(
+            id: addr,
+            name: displayName,
+            isConnected: device.isConnected(),
+            isPaired: device.isPaired()
+        )
+    }
+
+    nonisolated func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) {
+        guard let info = Self.makeInfo(from: device) else { return }
+        Task { @MainActor [weak self] in
+            self?.record(info)
+        }
+    }
+
+    nonisolated func deviceInquiryDeviceNameUpdated(_ sender: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!, devicesRemaining: UInt32) {
+        guard let info = Self.makeInfo(from: device) else { return }
+        Task { @MainActor [weak self] in
+            self?.record(info)
+        }
+    }
+
+    nonisolated func deviceInquiryComplete(_ sender: IOBluetoothDeviceInquiry!, error: IOReturn, aborted: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isScanning = false
+            self.inquiry = nil
+            self.emitCurrent()
+        }
+    }
+}
+
 // MARK: - Main App Store
 
 @MainActor
@@ -487,6 +585,13 @@ final class SmoothStore: ObservableObject {
     @Published var installedApps: [LaunchableApp] = []
     @Published var media = MediaInfo()
     @Published var metrics = SystemMetrics()
+    @Published var wifiNetworks: [WiFiNetworkInfo] = []
+    @Published var wifiScanning: Bool = false
+    @Published var wifiStatusMessage: String = ""
+    @Published var wifiPoweredOn: Bool = true
+    @Published var nearbyBluetoothDevices: [BluetoothDeviceInfo] = []
+    @Published var bluetoothScanning: Bool = false
+    @Published var bluetoothStatusMessage: String = ""
     @Published var timeString: String = ""
     @Published var dateString: String = ""
     @Published var nativeBarsHidden: Bool = false
@@ -515,6 +620,7 @@ final class SmoothStore: ObservableObject {
     private let cpuMonitor = CPUMonitor()
     private let netMonitor = NetworkSpeedMonitor()
     private let topEdgeGuard = TopEdgeGuard()
+    private let bluetoothScanner = BluetoothScanner()
     private var chordDetector = ArrowChordDetector()
     private var globalChordMonitor: GlobalArrowChordMonitor?
     private var hoverOpenTask: Task<Void, Never>?
@@ -1766,17 +1872,163 @@ final class SmoothStore: ObservableObject {
 
     func toggleBluetoothDevice(_ device: BluetoothDeviceInfo) {
         let addr = device.id
+        bluetoothStatusMessage = device.isConnected
+            ? "Disconnecting \(device.name)..."
+            : (device.isPaired ? "Connecting to \(device.name)..." : "Pairing with \(device.name)...")
         probeQueue.async { [weak self] in
-            SystemProbes.toggleBluetoothDevice(address: addr)
-            Thread.sleep(forTimeInterval: 0.5)
+            guard let dev = IOBluetoothDevice(addressString: addr) else {
+                Task { @MainActor [weak self] in
+                    self?.bluetoothStatusMessage = "Device not reachable."
+                }
+                return
+            }
+            if dev.isConnected() {
+                dev.closeConnection()
+            } else if dev.isPaired() {
+                dev.openConnection()
+            } else {
+                if let pair = IOBluetoothDevicePair(device: dev) {
+                    pair.start()
+                } else {
+                    dev.openConnection()
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.9)
             Task { @MainActor [weak self] in
+                self?.bluetoothStatusMessage = ""
                 self?.pollSystemState()
+                self?.bluetoothScanner.refreshConnected()
             }
         }
     }
 
+    func scanBluetoothDevices() {
+        bluetoothStatusMessage = ""
+        bluetoothScanning = true
+        bluetoothScanner.onUpdate = { [weak self] devices, scanning in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.nearbyBluetoothDevices = devices
+                self.bluetoothScanning = scanning
+            }
+        }
+        bluetoothScanner.startScan()
+    }
+
+    func stopBluetoothScan() {
+        bluetoothScanner.stopScan()
+        bluetoothScanning = false
+    }
+
     func openBluetoothSettings() {
+        stopBluetoothScan()
         if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+            NSWorkspace.shared.open(url)
+        }
+        closePopover()
+    }
+
+    // MARK: - Wi-Fi Networks List & Connect
+
+    private nonisolated static func wifiDeviceName() -> String {
+        if let name = CWWiFiClient.shared().interface()?.interfaceName, !name.isEmpty {
+            return name
+        }
+        return "en0"
+    }
+
+    func scanWiFiNetworks() {
+        wifiScanning = true
+        wifiStatusMessage = ""
+        probeQueue.async { [weak self] in
+            let iface = CWWiFiClient.shared().interface()
+            let dev = Self.wifiDeviceName()
+
+            // Known SSIDs are only used to know whether a nearby network can connect without asking for password.
+            let prefOut = SystemProbes.runProcess("/usr/sbin/networksetup", ["-listpreferredwirelessnetworks", dev])
+            let knownSSIDs = Set(WiFiParser.parsePreferredNetworks(prefOut, activeSSID: "").map(\.ssid))
+
+            // Live nearby scan via system_profiler SPAirPortDataType (returns real nearby SSIDs on macOS 15).
+            let jsonStr = SystemProbes.runProcess("/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"])
+            var parsed = WiFiParser.parseAirPortJSON(Data(jsonStr.utf8), interfaceName: dev, knownSSIDs: knownSSIDs)
+
+            // Fallback to CoreWLAN live scan if system_profiler returned empty while Wi-Fi is on.
+            let powered = iface?.powerOn() ?? parsed.powered
+            if parsed.networks.isEmpty, powered, let scanned = try? iface?.scanForNetworks(withName: nil) {
+                let activeSSID = iface?.ssid() ?? parsed.activeSSID
+                var bySSID: [String: WiFiNetworkInfo] = [:]
+                for cwNet in scanned {
+                    guard let ssid = cwNet.ssid, !ssid.isEmpty else { continue }
+                    let connected = !activeSSID.isEmpty && ssid == activeSSID
+                    bySSID[ssid] = WiFiNetworkInfo(
+                        ssid: ssid,
+                        rssi: cwNet.rssiValue,
+                        isConnected: connected,
+                        isKnown: connected || knownSSIDs.contains(ssid),
+                        isSecured: true
+                    )
+                }
+                parsed = (powered, activeSSID, bySSID.values.sorted { lhs, rhs in
+                    if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
+                    if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
+                    return lhs.ssid.localizedCaseInsensitiveCompare(rhs.ssid) == .orderedAscending
+                })
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.wifiPoweredOn = powered
+                self.wifiNetworks = powered ? parsed.networks : []
+                if !parsed.activeSSID.isEmpty {
+                    self.metrics.wifiConnected = true
+                    self.metrics.wifiSSID = parsed.activeSSID
+                }
+                self.wifiScanning = false
+            }
+        }
+    }
+
+    func toggleWiFiPower() {
+        let nextPower = !wifiPoweredOn
+        wifiPoweredOn = nextPower
+        wifiStatusMessage = nextPower ? "Turning Wi-Fi on..." : "Turning Wi-Fi off..."
+        probeQueue.async { [weak self] in
+            let dev = Self.wifiDeviceName()
+            _ = SystemProbes.runProcess("/usr/sbin/networksetup", ["-setairportpower", dev, nextPower ? "on" : "off"])
+            Thread.sleep(forTimeInterval: 0.7)
+            Task { @MainActor [weak self] in
+                self?.wifiStatusMessage = ""
+                self?.pollSystemState()
+                self?.scanWiFiNetworks()
+            }
+        }
+    }
+
+    func connectWiFi(ssid: String, password: String? = nil) {
+        wifiStatusMessage = "Connecting to \(ssid)..."
+        probeQueue.async { [weak self] in
+            let dev = Self.wifiDeviceName()
+            var args = ["-setairportnetwork", dev, ssid]
+            if let pwd = password, !pwd.isEmpty {
+                args.append(pwd)
+            }
+            let out = SystemProbes.runProcess("/usr/sbin/networksetup", args)
+            Thread.sleep(forTimeInterval: 0.8)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if out.lowercased().contains("error") || out.lowercased().contains("failed") || out.lowercased().contains("could not") {
+                    self.wifiStatusMessage = out
+                } else {
+                    self.wifiStatusMessage = "Connected to \(ssid)"
+                }
+                self.pollSystemState()
+                self.scanWiFiNetworks()
+            }
+        }
+    }
+
+    func openWiFiSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension") {
             NSWorkspace.shared.open(url)
         }
         closePopover()

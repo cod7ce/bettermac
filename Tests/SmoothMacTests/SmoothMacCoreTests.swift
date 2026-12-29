@@ -188,6 +188,68 @@ struct SmoothMacCoreTests {
         #expect(spaces[0].label == "Desktop 1" && !spaces[0].isCurrent)
         #expect(spaces[1].label == "Desktop 2" && spaces[1].isCurrent)
     }
+
+    @Test("WiFiParser parses preferred networks output and marks active SSID")
+    func wifiPreferredParsing() {
+        let out = """
+        Preferred networks on en0:
+        \tMeeting Room
+        \tOffice_5G
+        \tMeeting Room
+        """
+        let nets = WiFiParser.parsePreferredNetworks(out, activeSSID: "Office_5G")
+        #expect(nets.count == 2)
+        #expect(nets[0].ssid == "Meeting Room" && !nets[0].isConnected)
+        #expect(nets[1].ssid == "Office_5G" && nets[1].isConnected)
+    }
+
+    @Test("WiFiParser parses SPAirPortDataType JSON for nearby networks only")
+    func wifiAirPortJSONParsing() throws {
+        let json = """
+        {
+          "SPAirPortDataType": [
+            {
+              "spairport_airport_interfaces": [
+                {
+                  "_name": "en0",
+                  "spairport_status_information": "spairport_status_connected",
+                  "spairport_current_network_information": {
+                    "_name": "Meeting Room",
+                    "spairport_signal_noise": "-55 dBm / -96 dBm",
+                    "spairport_security_mode": "spairport_security_mode_wpa2_personal"
+                  },
+                  "spairport_airport_other_local_wireless_networks": [
+                    {
+                      "_name": "Meeting Room",
+                      "spairport_signal_noise": "-51 dBm / -96 dBm",
+                      "spairport_security_mode": "spairport_security_mode_wpa2_personal"
+                    },
+                    {
+                      "_name": "Cafe Free",
+                      "spairport_signal_noise": "-62 dBm / -95 dBm",
+                      "spairport_security_mode": "spairport_security_mode_none"
+                    },
+                    {
+                      "_name": "Neighbor 5G",
+                      "spairport_signal_noise": "-78 dBm / -95 dBm",
+                      "spairport_security_mode": "spairport_security_mode_wpa2_personal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let res = WiFiParser.parseAirPortJSON(Data(json.utf8), interfaceName: "en0", knownSSIDs: ["Meeting Room", "Old Home WiFi"])
+        #expect(res.powered)
+        #expect(res.activeSSID == "Meeting Room")
+        // Offline history "Old Home WiFi" must NOT be included
+        #expect(res.networks.map(\.ssid) == ["Meeting Room", "Cafe Free", "Neighbor 5G"])
+        #expect(res.networks[0].isConnected && res.networks[0].rssi == -51)
+        #expect(!res.networks[1].isSecured && !res.networks[1].isKnown)
+        #expect(res.networks[2].isSecured && !res.networks[2].isKnown)
+    }
 }
 
 @Suite("VPN")

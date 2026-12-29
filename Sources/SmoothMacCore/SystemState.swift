@@ -181,11 +181,130 @@ public struct BluetoothDeviceInfo: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let isConnected: Bool
+    public let isPaired: Bool
 
-    public init(id: String, name: String, isConnected: Bool) {
+    public init(id: String, name: String, isConnected: Bool, isPaired: Bool = true) {
         self.id = id
         self.name = name
         self.isConnected = isConnected
+        self.isPaired = isPaired
+    }
+}
+
+public struct WiFiNetworkInfo: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let ssid: String
+    public let rssi: Int
+    public let isConnected: Bool
+    public let isKnown: Bool
+    public let isSecured: Bool
+
+    public init(ssid: String, rssi: Int = -60, isConnected: Bool = false, isKnown: Bool = true, isSecured: Bool = true) {
+        self.id = ssid
+        self.ssid = ssid
+        self.rssi = rssi
+        self.isConnected = isConnected
+        self.isKnown = isKnown
+        self.isSecured = isSecured
+    }
+}
+
+public enum WiFiParser {
+    /// Parses `networksetup -listpreferredwirelessnetworks <dev>` output into WiFiNetworkInfo items.
+    public static func parsePreferredNetworks(_ output: String, activeSSID: String) -> [WiFiNetworkInfo] {
+        var result: [WiFiNetworkInfo] = []
+        var seen = Set<String>()
+        for (idx, rawLine) in output.split(whereSeparator: \.isNewline).enumerated() {
+            // Skip header line ("Preferred networks on en0:")
+            if idx == 0 && rawLine.lowercased().contains("preferred networks") { continue }
+            let ssid = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !ssid.isEmpty, seen.insert(ssid).inserted else { continue }
+            result.append(WiFiNetworkInfo(
+                ssid: ssid,
+                rssi: -55,
+                isConnected: !activeSSID.isEmpty && ssid == activeSSID,
+                isKnown: true
+            ))
+        }
+        return result
+    }
+
+    private static func parseRSSI(from signalNoise: String?, fallback: Int = -70) -> Int {
+        guard let str = signalNoise else { return fallback }
+        let token = str.split(separator: " ").first.map(String.init) ?? ""
+        return Int(token) ?? fallback
+    }
+
+    private static func isSecuredMode(_ mode: String?) -> Bool {
+        guard let mode = mode?.lowercased(), !mode.isEmpty else { return false }
+        return !mode.contains("none") && !mode.contains("open")
+    }
+
+    /// Parses `system_profiler SPAirPortDataType -json` into live nearby Wi-Fi networks only.
+    public static func parseAirPortJSON(
+        _ data: Data,
+        interfaceName: String = "en0",
+        knownSSIDs: Set<String> = []
+    ) -> (powered: Bool, activeSSID: String, networks: [WiFiNetworkInfo]) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = root["SPAirPortDataType"] as? [[String: Any]] else {
+            return (false, "", [])
+        }
+        let interfaces = items.compactMap { $0["spairport_airport_interfaces"] as? [[String: Any]] }.flatMap { $0 }
+        guard let iface = interfaces.first(where: { ($0["_name"] as? String) == interfaceName })
+            ?? interfaces.first(where: { $0["spairport_airport_other_local_wireless_networks"] != nil || $0["spairport_current_network_information"] != nil }) else {
+            return (false, "", [])
+        }
+
+        let status = (iface["spairport_status_information"] as? String)?.lowercased() ?? ""
+        let powered = !status.contains("_off")
+
+        var activeSSID = ""
+        var bySSID: [String: WiFiNetworkInfo] = [:]
+
+        if let current = iface["spairport_current_network_information"] as? [String: Any],
+           let ssid = (current["_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ssid.isEmpty {
+            activeSSID = ssid
+            let rssi = parseRSSI(from: current["spairport_signal_noise"] as? String, fallback: -50)
+            let secured = isSecuredMode(current["spairport_security_mode"] as? String)
+            bySSID[ssid] = WiFiNetworkInfo(ssid: ssid, rssi: rssi, isConnected: true, isKnown: true, isSecured: secured)
+        }
+
+        if let nearby = iface["spairport_airport_other_local_wireless_networks"] as? [[String: Any]] {
+            for entry in nearby {
+                guard let ssid = (entry["_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !ssid.isEmpty else { continue }
+                let rssi = parseRSSI(from: entry["spairport_signal_noise"] as? String, fallback: -70)
+                let secured = isSecuredMode(entry["spairport_security_mode"] as? String)
+                let connected = !activeSSID.isEmpty && ssid == activeSSID
+                let known = connected || knownSSIDs.contains(ssid)
+                if let existing = bySSID[ssid] {
+                    bySSID[ssid] = WiFiNetworkInfo(
+                        ssid: ssid,
+                        rssi: max(existing.rssi, rssi),
+                        isConnected: existing.isConnected || connected,
+                        isKnown: existing.isKnown || known,
+                        isSecured: existing.isSecured || secured
+                    )
+                } else {
+                    bySSID[ssid] = WiFiNetworkInfo(
+                        ssid: ssid,
+                        rssi: rssi,
+                        isConnected: connected,
+                        isKnown: known,
+                        isSecured: secured
+                    )
+                }
+            }
+        }
+
+        let sorted = bySSID.values.sorted { lhs, rhs in
+            if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
+            if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
+            return lhs.ssid.localizedCaseInsensitiveCompare(rhs.ssid) == .orderedAscending
+        }
+        return (powered, activeSSID, sorted)
     }
 }
 

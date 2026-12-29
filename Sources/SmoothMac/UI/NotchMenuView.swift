@@ -107,6 +107,11 @@ struct NotchMenuView: View {
                 HStack(spacing: 4) {
                     appleLogoButton
                     if isSmartExpanded {
+                        leftUtilityStrip
+                        Divider()
+                            .frame(height: 14)
+                            .opacity(0.3)
+                            .padding(.horizontal, 2)
                         ForEach(store.leftMenuItems) { item in
                             trackedMenuButton(item)
                         }
@@ -153,7 +158,7 @@ struct NotchMenuView: View {
                             .frame(height: 14)
                             .opacity(0.3)
                             .padding(.horizontal, 2)
-                        utilityIconStrip
+                        rightUtilityStrip
                     } else {
                         smartCompactRight
                     }
@@ -390,9 +395,9 @@ struct NotchMenuView: View {
         .help("Mac Menu (About, Sleep, Restart, Shut Down)")
     }
 
-    // MARK: - Shared Utility Strip
+    // MARK: - Shared Utility Strip (Split evenly left & right)
 
-    private var utilityIconStrip: some View {
+    private var leftUtilityStrip: some View {
         HStack(spacing: 4) {
             if store.showPrayerTimes {
                 prayerTopButton
@@ -401,6 +406,11 @@ struct NotchMenuView: View {
                 store.toggleNotchUtility(.vpn)
             }
             utilityButton(icon: "terminal", utility: .remote, badge: nil, help: "SSH & FTP Client")
+        }
+    }
+
+    private var rightUtilityStrip: some View {
+        HStack(spacing: 4) {
             Button {
                 store.takeInteractiveScreenshot()
             } label: {
@@ -414,6 +424,13 @@ struct NotchMenuView: View {
             utilityButton(icon: "timer", utility: .media, badge: store.timerRemaining > 0 ? TimeFormatter.countdown(store.timerRemaining) : nil, help: "Focus Timer")
             utilityButton(icon: "note.text", utility: .scratchpad, badge: store.scratchpadText.isEmpty ? nil : "•", help: "Quick Scratchpad")
             utilityButton(icon: "tray.and.arrow.down.fill", utility: .dropShelf, badge: store.shelfItems.isEmpty ? nil : "\(store.shelfItems.count)", help: "Drop Shelf")
+        }
+    }
+
+    private var utilityIconStrip: some View {
+        HStack(spacing: 4) {
+            leftUtilityStrip
+            rightUtilityStrip
         }
     }
 

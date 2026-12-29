@@ -79,8 +79,11 @@ swift test
 # Build BetterMac.app (arm64 release)
 ./build.sh
 
-# Build BetterMac.app + BetterMac-0.1.0-arm64.dmg installer
+# Build BetterMac.app + BetterMac-0.0.2-arm64.dmg installer (includes Uninstall BetterMac.command)
 ./build.sh --dmg
+
+# Uninstall BetterMac & restore native macOS Dock/Menu Bar
+./uninstall.sh
 ```
 
 ## Permissions Used
