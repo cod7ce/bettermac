@@ -22,10 +22,12 @@ done
 echo "Building BetterMac ($ARCH release)..."
 if [ "$ARCH" = "universal" ]; then
     swift build -c release --arch arm64 --arch x86_64
-    BIN_PATH=".build/apple/Products/Release/BetterMac"
+    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+    BIN_PATH="$BIN_DIR/BetterMac"
 else
     swift build -c release --arch "$ARCH"
-    BIN_PATH=".build/${ARCH}-apple-macosx/release/BetterMac"
+    BIN_DIR="$(swift build -c release --arch "$ARCH" --show-bin-path)"
+    BIN_PATH="$BIN_DIR/BetterMac"
 fi
 
 APP_DIR="BetterMac.app"
