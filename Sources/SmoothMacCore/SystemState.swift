@@ -986,7 +986,7 @@ public enum AppUpdateHelper {
             ?? (arch == "arm64" ? dmgAssets.first : nil)
 
         guard let asset = matched else { return nil }
-        let releaseURL = (root["html_url"] as? String) ?? "https://github.com/gibsmon/bettermac/releases"
+        let releaseURL = (root["html_url"] as? String) ?? ForkConfig.releasesPageURL
         let notes = ((root["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return AppUpdateInfo(version: cleanVersion, downloadURL: asset.url, releaseURL: releaseURL, notes: notes)
     }

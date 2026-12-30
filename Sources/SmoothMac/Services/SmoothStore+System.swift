@@ -251,6 +251,7 @@ extension SmoothStore {
     // MARK: - In-App Auto-Update (GitHub Releases)
 
     func scheduleAutoUpdateChecks() {
+        guard ForkConfig.autoCheckUpdatesOnLaunch else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
             self?.checkForUpdates(manual: false)
         }
@@ -276,7 +277,7 @@ extension SmoothStore {
         }
         let current = currentAppVersion
         let arch = AppUpdateHelper.preferredAssetArch
-        guard let url = URL(string: "https://api.github.com/repos/gibsmon/bettermac/releases/latest") else {
+        guard let url = URL(string: ForkConfig.latestReleaseAPIURL) else {
             isCheckingUpdate = false
             return
         }
@@ -292,7 +293,11 @@ extension SmoothStore {
                 guard let self else { return }
                 self.isCheckingUpdate = false
                 guard statusCode == 200 else {
-                    if manual { self.updateStatus = "Update check failed (HTTP \(statusCode))." }
+                    if manual {
+                        self.updateStatus = statusCode == 404
+                            ? "No fork releases published yet (v\(current))."
+                            : "Update check failed (HTTP \(statusCode))."
+                    }
                     return
                 }
                 let parsed = AppUpdateHelper.parseLatestReleaseJSON(data, currentVersion: current, arch: arch)
