@@ -203,6 +203,76 @@ final class CPUMonitor: @unchecked Sendable {
     }
 }
 
+/// Reads Apple Silicon CPU & GPU die temperatures via IOKit HID thermal sensors (no sudo required).
+final class ThermalMonitor: @unchecked Sendable {
+    private typealias CreateFn = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+    private typealias SetMatchingFn = @convention(c) (CFTypeRef, CFDictionary) -> Void
+    private typealias CopyServicesFn = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+    private typealias CopyPropFn = @convention(c) (CFTypeRef, CFString) -> Unmanaged<CFTypeRef>?
+    private typealias CopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
+    private typealias GetFloatFn = @convention(c) (CFTypeRef, UInt32) -> Double
+
+    private let client: CFTypeRef?
+    private let copyServices: CopyServicesFn?
+    private let copyProp: CopyPropFn?
+    private let copyEvent: CopyEventFn?
+    private let getFloat: GetFloatFn?
+
+    init() {
+        guard let h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW),
+              let sCreate = dlsym(h, "IOHIDEventSystemClientCreate"),
+              let sMatch = dlsym(h, "IOHIDEventSystemClientSetMatching"),
+              let sServices = dlsym(h, "IOHIDEventSystemClientCopyServices"),
+              let sProp = dlsym(h, "IOHIDServiceClientCopyProperty"),
+              let sEvent = dlsym(h, "IOHIDServiceClientCopyEvent"),
+              let sFloat = dlsym(h, "IOHIDEventGetFloatValue") else {
+            client = nil; copyServices = nil; copyProp = nil; copyEvent = nil; getFloat = nil
+            return
+        }
+        let create = unsafeBitCast(sCreate, to: CreateFn.self)
+        let setMatching = unsafeBitCast(sMatch, to: SetMatchingFn.self)
+        copyServices = unsafeBitCast(sServices, to: CopyServicesFn.self)
+        copyProp = unsafeBitCast(sProp, to: CopyPropFn.self)
+        copyEvent = unsafeBitCast(sEvent, to: CopyEventFn.self)
+        getFloat = unsafeBitCast(sFloat, to: GetFloatFn.self)
+
+        if let c = create(kCFAllocatorDefault)?.takeRetainedValue() {
+            setMatching(c, ["PrimaryUsagePage": 0xFF00, "PrimaryUsage": 5] as CFDictionary)
+            client = c
+        } else {
+            client = nil
+        }
+    }
+
+    func sample() -> (cpu: Double?, gpu: Double?) {
+        guard let client, let copyServices, let copyProp, let copyEvent, let getFloat,
+              let services = copyServices(client)?.takeRetainedValue() as? [CFTypeRef] else {
+            return (nil, nil)
+        }
+
+        var cpuReadings: [Double] = []
+        var gpuReadings: [Double] = []
+
+        for service in services {
+            guard let name = copyProp(service, "Product" as CFString)?.takeRetainedValue() as? String,
+                  !name.contains("tcal"),
+                  let ev = copyEvent(service, 15, 0, 0)?.takeRetainedValue() else { continue }
+            let temp = getFloat(ev, 15 << 16)
+            guard temp > 10 && temp < 120 else { continue }
+
+            if name.hasPrefix("PMU tdie") || name.hasPrefix("pACC MTR Temp Sensor") || name.hasPrefix("eACC MTR Temp Sensor") || name.hasPrefix("SOC MTR Temp Sensor") {
+                cpuReadings.append(temp)
+            } else if name.hasPrefix("GPU MTR Temp Sensor") || name.hasPrefix("PMU2 tdie") {
+                gpuReadings.append(temp)
+            }
+        }
+
+        let cpuAvg = cpuReadings.isEmpty ? nil : cpuReadings.reduce(0, +) / Double(cpuReadings.count)
+        let gpuAvg = gpuReadings.isEmpty ? nil : gpuReadings.reduce(0, +) / Double(gpuReadings.count)
+        return (cpuAvg, gpuAvg)
+    }
+}
+
 final class NetworkSpeedMonitor: @unchecked Sendable {
     private var prevIn: UInt64 = 0
     private var prevOut: UInt64 = 0

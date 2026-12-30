@@ -28,6 +28,7 @@ struct SmoothPopoverOverlayView: View {
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .animation(.spring(response: 0.22, dampingFraction: 0.86), value: store.activePopover)
+        .environment(\.glassTintRGB, store.glassColor.resolvedRGB)
         .onChange(of: store.activePopover) { _, newValue in
             if newValue == .launcher {
                 searchQuery = ""
@@ -75,8 +76,6 @@ struct SmoothPopoverOverlayView: View {
             switch popover {
             case .clock:
                 clockPopover
-            case .settings:
-                settingsPopover
             case .spaces:
                 spacesPopover
             case .launcher:
@@ -91,6 +90,10 @@ struct SmoothPopoverOverlayView: View {
                 windowPreviewPopover
             case .calculator:
                 calculatorPopover
+            case .plugin:
+                if let id = store.activePluginID, let plugin = store.plugins.plugin(for: id) {
+                    PluginPopoverView(plugin: plugin, store: store) { store.closePopover() }
+                }
             }
         }
         .foregroundStyle(store.theme.primaryText)
@@ -109,6 +112,11 @@ struct SmoothPopoverOverlayView: View {
             return CGFloat(count) * 196 + 32
         case .calculator:
             return 270
+        case .plugin:
+            if let id = store.activePluginID, let w = store.plugins.plugin(for: id)?.manifest.popoverWidth {
+                return CGFloat(min(max(w + 36, 260), 420))
+            }
+            return 340
         default:
             return 320
         }
@@ -488,6 +496,10 @@ struct SmoothPopoverOverlayView: View {
                 metricRow(title: "CPU Usage", percent: store.metrics.cpuPercent, tint: Color(red: 0.42, green: 0.78, blue: 1.0))
                 metricRow(title: "Memory Pressure", percent: store.metrics.memoryPercent, tint: Color(red: 0.74, green: 0.56, blue: 1.0))
             }
+            HStack(spacing: 8) {
+                tempTile(title: "CPU Temp", celsius: store.metrics.cpuTempCelsius)
+                tempTile(title: "GPU Temp", celsius: store.metrics.gpuTempCelsius)
+            }
             Button {
                 store.launchApp(atPath: "/System/Applications/Utilities/Activity Monitor.app")
             } label: {
@@ -499,6 +511,34 @@ struct SmoothPopoverOverlayView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private func tempTile(title: String, celsius: Double?) -> some View {
+        let color: Color = {
+            guard let c = celsius else { return store.theme.secondaryText }
+            if c >= 82 { return .red }
+            if c >= 65 { return .orange }
+            return Color(red: 0.42, green: 0.86, blue: 0.68)
+        }()
+        return HStack(spacing: 6) {
+            Image(systemName: "thermometer.medium")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(store.theme.secondaryText)
+                Text(celsius.map { "\(Int(round($0)))°C" } ?? "—")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(store.theme.chipBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func metricRow(title: String, percent: Double, tint: Color) -> some View {

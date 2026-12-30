@@ -299,6 +299,7 @@ extension SmoothStore {
                 self.availableUpdate = parsed
                 if let update = parsed {
                     self.updateStatus = "v\(update.version) available"
+                    self.recordNotification(appName: "BetterMac", title: "Update v\(update.version) Available", body: "Open Settings to update.")
                     let skipped = UserDefaults.standard.string(forKey: self.skippedUpdateKey)
                     let shouldPopup = manual || (skipped != update.version && self.promptedUpdateVersion != update.version)
                     if shouldPopup {

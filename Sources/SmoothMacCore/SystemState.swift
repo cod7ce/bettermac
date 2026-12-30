@@ -12,6 +12,79 @@ public enum GlassTheme: String, CaseIterable, Sendable {
     }
 }
 
+public struct GlassRGB: Codable, Equatable, Sendable {
+    public let r: Double
+    public let g: Double
+    public let b: Double
+
+    public init(r: Double, g: Double, b: Double) {
+        self.r = min(max(r, 0), 1)
+        self.g = min(max(g, 0), 1)
+        self.b = min(max(b, 0), 1)
+    }
+}
+
+public enum GlassTintPreset: String, CaseIterable, Codable, Equatable, Sendable {
+    case neutral
+    case ocean
+    case emerald
+    case violet
+    case rose
+    case amber
+    case teal
+    case graphite
+    case custom
+
+    public static var selectablePresets: [GlassTintPreset] {
+        [.neutral, .ocean, .emerald, .violet, .rose, .amber, .teal, .graphite]
+    }
+
+    public var label: String {
+        switch self {
+        case .neutral: return "Default"
+        case .ocean: return "Ocean"
+        case .emerald: return "Emerald"
+        case .violet: return "Violet"
+        case .rose: return "Rose"
+        case .amber: return "Amber"
+        case .teal: return "Teal"
+        case .graphite: return "Graphite"
+        case .custom: return "Custom"
+        }
+    }
+
+    public var rgb: GlassRGB? {
+        switch self {
+        case .neutral, .custom: return nil
+        case .ocean: return GlassRGB(r: 0.16, g: 0.48, b: 0.96)
+        case .emerald: return GlassRGB(r: 0.14, g: 0.72, b: 0.48)
+        case .violet: return GlassRGB(r: 0.56, g: 0.34, b: 0.96)
+        case .rose: return GlassRGB(r: 0.92, g: 0.28, b: 0.48)
+        case .amber: return GlassRGB(r: 0.94, g: 0.62, b: 0.16)
+        case .teal: return GlassRGB(r: 0.12, g: 0.72, b: 0.78)
+        case .graphite: return GlassRGB(r: 0.42, g: 0.45, b: 0.50)
+        }
+    }
+}
+
+public struct GlassColorSettings: Codable, Equatable, Sendable {
+    public var preset: GlassTintPreset = .neutral
+    public var customRGB: GlassRGB = GlassRGB(r: 0.20, g: 0.48, b: 0.96)
+
+    public init(preset: GlassTintPreset = .neutral, customRGB: GlassRGB = GlassRGB(r: 0.20, g: 0.48, b: 0.96)) {
+        self.preset = preset
+        self.customRGB = customRGB
+    }
+
+    public var resolvedRGB: GlassRGB? {
+        switch preset {
+        case .neutral: return nil
+        case .custom: return customRGB
+        default: return preset.rgb
+        }
+    }
+}
+
 public enum DockMode: String, CaseIterable, Sendable {
     case pinned
     case autoHide
@@ -50,6 +123,28 @@ public enum ScreenshotTarget: String, CaseIterable, Sendable {
     }
 }
 
+public struct WidgetVisibility: Codable, Equatable, Sendable {
+    // Dock modules
+    public var dockClock: Bool = true
+    public var dockSpaces: Bool = true
+    public var dockMetrics: Bool = true
+    public var dockCalculator: Bool = true
+    public var dockTray: Bool = true
+
+    // Top Bar tools
+    public var topBarNetworkSpeed: Bool = true
+    public var topBarPrayer: Bool = true
+    public var topBarVPN: Bool = true
+    public var topBarRemote: Bool = true
+    public var topBarScreenshot: Bool = true
+    public var topBarTimer: Bool = true
+    public var topBarScratchpad: Bool = true
+    public var topBarDropShelf: Bool = true
+    public var topBarNotifications: Bool = true
+
+    public init() {}
+}
+
 public enum NotchUtilityPanel: String, Equatable, Sendable {
     case appleMenu
     case media
@@ -58,6 +153,64 @@ public enum NotchUtilityPanel: String, Equatable, Sendable {
     case prayer
     case vpn
     case remote
+    case notifications
+    case plugin
+}
+
+public struct NotificationHistoryItem: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let appName: String
+    public let title: String
+    public let body: String
+    public let timestamp: Date
+    public var isRead: Bool
+
+    public init(
+        id: UUID = UUID(),
+        appName: String,
+        title: String,
+        body: String = "",
+        timestamp: Date = Date(),
+        isRead: Bool = false
+    ) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.body = body
+        self.timestamp = timestamp
+        self.isRead = isRead
+    }
+
+    public var dedupKey: String {
+        "\(appName)|\(title)|\(body)"
+    }
+}
+
+public enum NotificationHistoryHelper {
+    public static func append(
+        _ item: NotificationHistoryItem,
+        to list: [NotificationHistoryItem],
+        maxCount: Int = 50,
+        dedupWindow: TimeInterval = 60
+    ) -> [NotificationHistoryItem] {
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty || !body.isEmpty else { return list }
+
+        let key = item.dedupKey
+        if list.contains(where: { $0.dedupKey == key && abs(item.timestamp.timeIntervalSince($0.timestamp)) < dedupWindow }) {
+            return list
+        }
+        return Array(([item] + list).prefix(max(1, maxCount)))
+    }
+
+    public static func relativeTime(from date: Date, now: Date = Date()) -> String {
+        let secs = max(0, Int(now.timeIntervalSince(date)))
+        if secs < 60 { return "Just now" }
+        if secs < 3600 { return "\(secs / 60)m ago" }
+        if secs < 86400 { return "\(secs / 3600)h ago" }
+        return "\(secs / 86400)d ago"
+    }
 }
 
 public enum ShelfTransferMode: String, Equatable, Sendable {
@@ -136,7 +289,6 @@ public struct ArrowChordDetector: Sendable {
 
 public enum ActivePopover: String, Equatable, Sendable {
     case clock
-    case settings
     case spaces
     case launcher
     case metrics
@@ -144,6 +296,7 @@ public enum ActivePopover: String, Equatable, Sendable {
     case quickSettings
     case windowPreview
     case calculator
+    case plugin
 }
 
 public struct LaunchableApp: Identifiable, Hashable, Sendable {
@@ -310,6 +463,8 @@ public enum WiFiParser {
 public struct SystemMetrics: Equatable, Sendable {
     public var cpuPercent: Double
     public var memoryPercent: Double
+    public var cpuTempCelsius: Double?
+    public var gpuTempCelsius: Double?
     public var batteryPercent: Int
     public var isCharging: Bool
     public var wifiConnected: Bool
@@ -322,6 +477,8 @@ public struct SystemMetrics: Equatable, Sendable {
     public init(
         cpuPercent: Double = 0,
         memoryPercent: Double = 0,
+        cpuTempCelsius: Double? = nil,
+        gpuTempCelsius: Double? = nil,
         batteryPercent: Int = 100,
         isCharging: Bool = false,
         wifiConnected: Bool = true,
@@ -333,6 +490,8 @@ public struct SystemMetrics: Equatable, Sendable {
     ) {
         self.cpuPercent = cpuPercent
         self.memoryPercent = memoryPercent
+        self.cpuTempCelsius = cpuTempCelsius
+        self.gpuTempCelsius = gpuTempCelsius
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
         self.wifiConnected = wifiConnected

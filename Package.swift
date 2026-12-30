@@ -26,7 +26,8 @@ let package = Package(
                 .linkedFramework("IOBluetooth"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("ServiceManagement")
+                .linkedFramework("ServiceManagement"),
+                .linkedFramework("WebKit")
             ]
         ),
         .testTarget(

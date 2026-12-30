@@ -25,7 +25,19 @@ struct VisualEffectBlur: NSViewRepresentable {
     }
 }
 
+private struct GlassTintRGBKey: EnvironmentKey {
+    static let defaultValue: GlassRGB? = nil
+}
+
+extension EnvironmentValues {
+    var glassTintRGB: GlassRGB? {
+        get { self[GlassTintRGBKey.self] }
+        set { self[GlassTintRGBKey.self] = newValue }
+    }
+}
+
 struct LiquidGlassStyle: ViewModifier {
+    @Environment(\.glassTintRGB) private var tintRGB
     let theme: GlassTheme
     let cornerRadius: CGFloat
     var emphasized: Bool = false
@@ -33,13 +45,28 @@ struct LiquidGlassStyle: ViewModifier {
     func body(content: Content) -> some View {
         let isDark = theme == .dark
         let tint: Color = {
+            if let c = tintRGB {
+                if isDark {
+                    return Color(red: c.r * 0.40, green: c.g * 0.40, blue: c.b * 0.40)
+                        .opacity(emphasized ? 0.78 : 0.62)
+                } else {
+                    return Color(red: 0.56 + c.r * 0.44, green: 0.56 + c.g * 0.44, blue: 0.56 + c.b * 0.44)
+                        .opacity(emphasized ? 0.76 : 0.60)
+                }
+            }
             if emphasized {
                 return isDark ? Color(red: 0.03, green: 0.06, blue: 0.13).opacity(0.76) : Color.white.opacity(0.72)
             }
             return isDark ? Color(red: 0.08, green: 0.12, blue: 0.22).opacity(0.56) : Color.white.opacity(0.56)
         }()
 
-        let topRim = isDark ? Color.white.opacity(0.45) : Color.white.opacity(0.90)
+        let topRim: Color = {
+            if let c = tintRGB {
+                return Color(red: min(1, c.r + 0.35), green: min(1, c.g + 0.35), blue: min(1, c.b + 0.35))
+                    .opacity(isDark ? 0.55 : 0.88)
+            }
+            return isDark ? Color.white.opacity(0.45) : Color.white.opacity(0.90)
+        }()
         let bottomRim = isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.45)
         let shadowColor = isDark ? Color.black.opacity(0.42) : Color.black.opacity(0.16)
 

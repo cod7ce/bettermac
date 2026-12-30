@@ -21,12 +21,112 @@ extension NotchMenuView {
                 VPNCard(vpn: store.vpn, theme: store.theme) { store.closeNotchMenu() }
             case .remote:
                 RemoteCard(remote: store.remote, theme: store.theme) { store.closeNotchMenu() }
+            case .notifications:
+                notificationsCard
+            case .plugin:
+                if let id = store.activePluginID, let plugin = store.plugins.plugin(for: id) {
+                    PluginPopoverView(plugin: plugin, store: store) { store.closeNotchMenu() }
+                }
             }
         }
         .padding(14)
         .foregroundStyle(store.theme.primaryText)
         .preferredColorScheme(store.theme == .dark ? .dark : .light)
         .liquidGlass(theme: store.theme, cornerRadius: 20, emphasized: true)
+    }
+
+    private var notificationsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Notifications", systemImage: "bell.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                if !store.notificationHistory.isEmpty {
+                    Text("\(store.notificationHistory.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(store.theme.secondaryText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(store.theme.chipBackground, in: Capsule())
+                }
+                Spacer()
+                if !store.notificationHistory.isEmpty {
+                    Button("Clear") {
+                        store.clearNotifications()
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    store.closeNotchMenu()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .background(store.theme.chipBackground, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if store.notificationHistory.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "bell.slash")
+                        .font(.system(size: 20))
+                        .foregroundStyle(store.theme.secondaryText.opacity(0.7))
+                    Text("No notifications yet")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("macOS banners (with Accessibility) and BetterMac alerts will be saved here.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(store.theme.secondaryText)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+            } else {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(store.notificationHistory) { item in
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(item.appName)
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(Color.accentColor)
+                                        Spacer()
+                                        Text(NotificationHistoryHelper.relativeTime(from: item.timestamp))
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(store.theme.secondaryText)
+                                    }
+                                    if !item.title.isEmpty {
+                                        Text(item.title)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .lineLimit(2)
+                                    }
+                                    if !item.body.isEmpty {
+                                        Text(item.body)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(store.theme.secondaryText)
+                                            .lineLimit(3)
+                                    }
+                                }
+                                Button {
+                                    store.removeNotification(item.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(store.theme.secondaryText)
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(9)
+                            .background(store.theme.chipBackground.opacity(0.65), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+        }
     }
 
     private var appleMenuCard: some View {

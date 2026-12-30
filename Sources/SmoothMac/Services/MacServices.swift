@@ -53,10 +53,12 @@ struct AppWindowPreview: Identifiable {
 @MainActor
 final class SmoothStore: ObservableObject {
     @Published var theme: GlassTheme = .dark
+    @Published var glassColor = GlassColorSettings()
     @Published var dockMode: DockMode = .pinned
     @Published var topBarStyle: TopBarStyle = .smartNotch
     @Published var isDockVisible: Bool = true
     @Published var activePopover: ActivePopover? = nil
+    @Published var activePluginID: String? = nil
     @Published var popoverAnchorX: CGFloat? = nil
     @Published var hoveredAppName: String = ""
     @Published var hoveredAppBundleID: String = ""
@@ -80,6 +82,9 @@ final class SmoothStore: ObservableObject {
     @Published var networkUpSpeed: Double = 0
     @Published var scratchpadText: String = ""
     @Published var shelfItems: [ShelfItem] = []
+    @Published var notificationHistory: [NotificationHistoryItem] = []
+    @Published var topBarTooltip: String? = nil
+    @Published var topBarTooltipX: CGFloat? = nil
     @Published var prayerCity: String = "Jakarta"
     @Published var prayerSchedule: PrayerSchedule? = nil
     @Published var prayerLoading: Bool = false
@@ -99,11 +104,12 @@ final class SmoothStore: ObservableObject {
     @Published var topBarLocked: Bool = false
     @Published var launchAtLogin: Bool = false
     @Published var showPrayerTimes: Bool = true
+    @Published var widgets = WidgetVisibility()
     @Published var screenshotTarget: ScreenshotTarget = .desktop
     @Published var isAccessibilityGranted: Bool = false
     @Published var accessibilityHint: String? = nil
     @Published var suppressPermissionsPrompt: Bool = false
-    @Published var currentAppVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.6"
+    @Published var currentAppVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.7"
     @Published var availableUpdate: AppUpdateInfo? = nil
     @Published var updateStatus: String = ""
     @Published var isCheckingUpdate: Bool = false
@@ -115,11 +121,14 @@ final class SmoothStore: ObservableObject {
 
     let pinnedKey = "SmoothMac.pinnedBundleIDs"
     private let themeKey = "SmoothMac.theme"
+    private let glassColorKey = "BetterMac.glassColor"
     private let dockModeKey = "SmoothMac.dockMode"
     private let topBarStyleKey = "SmoothMac.topBarStyle"
     private let scratchpadKey = "SmoothMac.scratchpad"
+    private let notificationsKey = "BetterMac.notificationHistory"
     let prayerCityKey = "SmoothMac.prayerCity"
     private let showPrayerKey = "BetterMac.showPrayerTimes"
+    private let widgetsKey = "BetterMac.widgetVisibility"
     private let screenshotTargetKey = "BetterMac.screenshotTarget"
     private let suppressPermissionsKey = "BetterMac.suppressPermissionsPrompt"
     private let lastVersionKey = "BetterMac.lastLaunchedVersion"
@@ -129,6 +138,7 @@ final class SmoothStore: ObservableObject {
     let launchAtLoginInitKey = "SmoothMac.launchAtLoginInitialized"
     var pinnedBundleIDs: [String] = []
     private let cpuMonitor = CPUMonitor()
+    private let thermalMonitor = ThermalMonitor()
     private let netMonitor = NetworkSpeedMonitor()
     let topEdgeGuard = TopEdgeGuard()
     let bluetoothScanner = BluetoothScanner()
@@ -143,9 +153,11 @@ final class SmoothStore: ObservableObject {
     var onNotchStyleChanged: ((TopBarStyle) -> Void)?
     let vpn = VPNController()
     let remote = RemoteController()
+    let plugins = PluginController()
     var onNotchKeyboardFocusChanged: ((Bool) -> Void)?
     var onLauncherFocusChanged: ((Bool) -> Void)?
     var onOpenPermissionsWindow: (() -> Void)?
+    var onOpenSettingsWindow: (() -> Void)?
     var onUpdateAvailable: ((AppUpdateInfo) -> Void)?
     private var pollTimer: Timer?
     private var clockTimer: Timer?
@@ -158,6 +170,10 @@ final class SmoothStore: ObservableObject {
            let parsed = GlassTheme(rawValue: savedTheme) {
             self.theme = parsed
         }
+        if let colorData = UserDefaults.standard.data(forKey: glassColorKey),
+           let savedColor = try? JSONDecoder().decode(GlassColorSettings.self, from: colorData) {
+            self.glassColor = savedColor
+        }
         if let savedMode = UserDefaults.standard.string(forKey: dockModeKey),
            let parsedMode = DockMode(rawValue: savedMode) {
             self.dockMode = parsedMode
@@ -168,11 +184,21 @@ final class SmoothStore: ObservableObject {
             self.topBarStyle = parsedStyle
         }
         self.scratchpadText = UserDefaults.standard.string(forKey: scratchpadKey) ?? ""
+        if let notifData = UserDefaults.standard.data(forKey: notificationsKey),
+           let savedNotifs = try? JSONDecoder().decode([NotificationHistoryItem].self, from: notifData) {
+            self.notificationHistory = savedNotifs
+        }
         if let savedCity = UserDefaults.standard.string(forKey: prayerCityKey), !savedCity.isEmpty {
             self.prayerCity = savedCity
         }
-        if UserDefaults.standard.object(forKey: showPrayerKey) != nil {
-            self.showPrayerTimes = UserDefaults.standard.bool(forKey: showPrayerKey)
+        if let widgetData = UserDefaults.standard.data(forKey: widgetsKey),
+           let savedWidgets = try? JSONDecoder().decode(WidgetVisibility.self, from: widgetData) {
+            self.widgets = savedWidgets
+            self.showPrayerTimes = savedWidgets.topBarPrayer
+        } else if UserDefaults.standard.object(forKey: showPrayerKey) != nil {
+            let legacyPrayer = UserDefaults.standard.bool(forKey: showPrayerKey)
+            self.showPrayerTimes = legacyPrayer
+            self.widgets.topBarPrayer = legacyPrayer
         }
         if let savedTarget = UserDefaults.standard.string(forKey: screenshotTargetKey),
            let parsedTarget = ScreenshotTarget(rawValue: savedTarget) {
@@ -253,6 +279,11 @@ final class SmoothStore: ObservableObject {
         onOpenPermissionsWindow?()
     }
 
+    func openSettingsWindow() {
+        closePopover()
+        onOpenSettingsWindow?()
+    }
+
     func requestAccessibilityPermission() {
         let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
@@ -277,11 +308,21 @@ final class SmoothStore: ObservableObject {
     }
 
     func toggleShowPrayerTimes() {
-        showPrayerTimes.toggle()
+        updateWidgets { $0.topBarPrayer.toggle() }
+    }
+
+    func updateWidgets(_ mutate: (inout WidgetVisibility) -> Void) {
+        var next = widgets
+        mutate(&next)
+        widgets = next
+        showPrayerTimes = next.topBarPrayer
         UserDefaults.standard.set(showPrayerTimes, forKey: showPrayerKey)
-        if !showPrayerTimes && activeNotchUtility == .prayer {
+        if let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: widgetsKey)
+        }
+        if !next.topBarPrayer && activeNotchUtility == .prayer {
             closeNotchMenu()
-        } else if showPrayerTimes && prayerSchedule == nil {
+        } else if next.topBarPrayer && prayerSchedule == nil {
             fetchPrayerTimes()
         }
     }
@@ -359,6 +400,7 @@ final class SmoothStore: ObservableObject {
     }
 
     func toggleNotchUtility(_ utility: NotchUtilityPanel) {
+        setTopBarTooltip(nil)
         if activeNotchUtility == utility {
             closeNotchMenu()
         } else {
@@ -366,9 +408,58 @@ final class SmoothStore: ObservableObject {
             activeNotchMenuTitle = ""
             activeSubMenuItems = []
             activeNotchUtility = utility
+            if utility == .notifications {
+                markAllNotificationsRead()
+            }
             onNotchMenuChanged?(true)
             onNotchKeyboardFocusChanged?(utility == .scratchpad || utility == .vpn || utility == .remote)
         }
+    }
+
+    var unreadNotificationCount: Int {
+        notificationHistory.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+    }
+
+    func recordNotification(appName: String, title: String, body: String = "") {
+        let isOpen = (activeNotchUtility == .notifications)
+        let item = NotificationHistoryItem(appName: appName, title: title, body: body, isRead: isOpen)
+        let updated = NotificationHistoryHelper.append(item, to: notificationHistory)
+        guard updated != notificationHistory else { return }
+        notificationHistory = updated
+        persistNotifications()
+    }
+
+    func markAllNotificationsRead() {
+        var changed = false
+        for idx in notificationHistory.indices where !notificationHistory[idx].isRead {
+            notificationHistory[idx].isRead = true
+            changed = true
+        }
+        if changed { persistNotifications() }
+    }
+
+    func removeNotification(_ id: UUID) {
+        notificationHistory.removeAll { $0.id == id }
+        persistNotifications()
+    }
+
+    func clearNotifications() {
+        notificationHistory.removeAll()
+        persistNotifications()
+    }
+
+    private func persistNotifications() {
+        if let data = try? JSONEncoder().encode(notificationHistory) {
+            UserDefaults.standard.set(data, forKey: notificationsKey)
+        }
+    }
+
+    func setTopBarTooltip(_ text: String?, x: CGFloat? = nil) {
+        let normalized = (text?.isEmpty == false) ? text : nil
+        guard topBarTooltip != normalized || topBarTooltipX != x else { return }
+        topBarTooltip = normalized
+        topBarTooltipX = x
+        onNotchMenuChanged?(activeNotchMenuID != nil || activeNotchUtility != nil || normalized != nil)
     }
 
     func updateScratchpad(_ text: String) {
@@ -430,6 +521,8 @@ final class SmoothStore: ObservableObject {
         activeNotchMenuTitle = ""
         activeSubMenuItems = []
         activeNotchUtility = nil
+        topBarTooltip = nil
+        topBarTooltipX = nil
         onNotchKeyboardFocusChanged?(false)
         onNotchMenuChanged?(false)
     }
@@ -448,6 +541,23 @@ final class SmoothStore: ObservableObject {
         UserDefaults.standard.set(theme.rawValue, forKey: themeKey)
     }
 
+    func setGlassPreset(_ preset: GlassTintPreset) {
+        glassColor.preset = preset
+        persistGlassColor()
+    }
+
+    func setCustomGlassColor(_ rgb: GlassRGB) {
+        glassColor.preset = .custom
+        glassColor.customRGB = rgb
+        persistGlassColor()
+    }
+
+    private func persistGlassColor() {
+        if let data = try? JSONEncoder().encode(glassColor) {
+            UserDefaults.standard.set(data, forKey: glassColorKey)
+        }
+    }
+
     func togglePopover(_ target: ActivePopover, anchorX: CGFloat? = nil) {
         if activePopover == target {
             activePopover = nil
@@ -456,7 +566,37 @@ final class SmoothStore: ObservableObject {
             activePopover = target
         }
         onDockPopoverChanged?(activePopover != nil)
-        onLauncherFocusChanged?(activePopover == .launcher || activePopover == .calculator)
+        onLauncherFocusChanged?(activePopover == .launcher || activePopover == .calculator || activePopover == .plugin)
+    }
+
+    func triggerDockPlugin(_ plugin: LoadedPlugin, anchorX: CGFloat? = nil) {
+        if plugin.popoverURL != nil || (plugin.manifest.onClick?.isEmpty ?? true) {
+            if activePopover == .plugin && activePluginID == plugin.id {
+                closePopover()
+            } else {
+                activePluginID = plugin.id
+                popoverAnchorX = anchorX
+                activePopover = .plugin
+                onDockPopoverChanged?(true)
+                onLauncherFocusChanged?(true)
+            }
+        } else {
+            plugins.runAction(for: plugin)
+        }
+    }
+
+    func triggerTopBarPlugin(_ plugin: LoadedPlugin) {
+        if plugin.popoverURL != nil || (plugin.manifest.onClick?.isEmpty ?? true) {
+            if activeNotchUtility == .plugin && activePluginID == plugin.id {
+                closeNotchMenu()
+            } else {
+                activePluginID = plugin.id
+                toggleNotchUtility(.plugin)
+                onNotchKeyboardFocusChanged?(true)
+            }
+        } else {
+            plugins.runAction(for: plugin)
+        }
     }
 
     func closePopover() {
@@ -495,6 +635,7 @@ final class SmoothStore: ObservableObject {
                     if self.timerRemaining == 0 {
                         self.timerRunning = false
                         NSSound.beep()
+                        self.recordNotification(appName: "BetterMac", title: "Focus Timer Finished", body: "Time's up! Take a short break.")
                     }
                 }
             }
@@ -533,9 +674,11 @@ final class SmoothStore: ObservableObject {
 
     func pollSystemState() {
         let monitor = cpuMonitor
+        let thermal = thermalMonitor
         let net = netMonitor
         probeQueue.async { [weak self] in
             let cpu = monitor.samplePercent()
+            let temps = thermal.sample()
             let mem = SystemProbes.memoryPercent()
             let bat = SystemProbes.batteryInfo()
             let wifi = SystemProbes.wifiInfo()
@@ -546,6 +689,8 @@ final class SmoothStore: ObservableObject {
             let updated = SystemMetrics(
                 cpuPercent: cpu,
                 memoryPercent: mem,
+                cpuTempCelsius: temps.cpu,
+                gpuTempCelsius: temps.gpu,
                 batteryPercent: bat.percent,
                 isCharging: bat.charging,
                 wifiConnected: wifi.connected,
@@ -563,6 +708,7 @@ final class SmoothStore: ObservableObject {
                 self?.refreshTrayApps()
                 self?.refreshActiveAppMenus()
                 self?.refreshDesktopSpaces()
+                self?.captureMacOSNotificationBanners()
                 // Retry starting global chord tap in case Accessibility was just granted
                 self?.refreshPermissions()
                 self?.globalChordMonitor?.start()

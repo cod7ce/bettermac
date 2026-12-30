@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popoverPanel: FloatingDockPanel?
     private var notchPanel: FloatingDockPanel?
     private var permissionsPanel: FloatingDockPanel?
+    private var settingsPanel: FloatingDockPanel?
     private var updatePanel: FloatingDockPanel?
     private var mouseMoveMonitor: Any?
     private let store = SmoothStore()
@@ -97,6 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onOpenPermissionsWindow = { [weak self] in
             self?.showPermissionsWindow()
         }
+        store.onOpenSettingsWindow = { [weak self] in
+            self?.showSettingsWindow()
+        }
         store.onUpdateAvailable = { [weak self] _ in
             self?.showUpdateWindow()
         }
@@ -113,6 +117,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             PermissionsPromptView(store: store) { [weak self] in
                 self?.permissionsPanel?.orderOut(nil)
                 self?.permissionsPanel = nil
+            }
+        }
+    }
+
+    private func showSettingsWindow() {
+        showCenteredPanel(&settingsPanel, size: NSSize(width: 580, height: 460)) {
+            SettingsWindowView(store: store) { [weak self] in
+                self?.settingsPanel?.orderOut(nil)
+                self?.settingsPanel = nil
             }
         }
     }
@@ -248,7 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return 420
         }()
-        let height: CGFloat = (store.activePopover == .windowPreview) ? 210 : 520
+        let rawHeight: CGFloat = (store.activePopover == .windowPreview) ? 210 : 520
+        let height = min(rawHeight, max(200, frame.height - 96))
         let desiredCenterX = (store.popoverAnchorX != nil) ? (frame.minX + store.popoverAnchorX!) : frame.midX
         let rawOriginX = desiredCenterX - (width / 2)
         let clampedX = min(max(frame.minX + 12, rawOriginX), frame.maxX - width - 12)
@@ -280,7 +294,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let isOpen = (store.activeNotchMenuID != nil || store.activeNotchUtility != nil)
-        let height: CGFloat = isOpen ? 480 : store.notchHeight
+        let hasTooltip = (store.topBarTooltip != nil)
+        let height: CGFloat = isOpen ? 480 : (hasTooltip ? store.notchHeight + 34 : store.notchHeight)
         return NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
     }
 

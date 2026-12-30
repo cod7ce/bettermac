@@ -82,32 +82,16 @@ extension SmoothPopoverOverlayView {
                 active: store.metrics.isCharging
             )
 
-            HStack(spacing: 8) {
-                Button {
-                    store.toggleTheme()
-                } label: {
-                    Label(store.theme.label, systemImage: store.theme == .dark ? "moon.fill" : "sun.max.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(store.theme.chipBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.setNativeBarsHidden(!store.nativeBarsHidden)
-                } label: {
-                    Label(store.nativeBarsHidden ? "Show macOS Bars" : "Hide macOS Bars", systemImage: store.nativeBarsHidden ? "eye" : "eye.slash")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            store.nativeBarsHidden ? Color.accentColor.opacity(0.35) : store.theme.chipBackground,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
+            Button {
+                store.toggleTheme()
+            } label: {
+                Label(store.theme.label, systemImage: store.theme == .dark ? "moon.fill" : "sun.max.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(store.theme.chipBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+            .buttonStyle(.plain)
         }
     }
 

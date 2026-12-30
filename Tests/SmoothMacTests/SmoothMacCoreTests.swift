@@ -320,6 +320,31 @@ struct SmoothMacCoreTests {
         let sameVersion = AppUpdateHelper.parseLatestReleaseJSON(Data(json.utf8), currentVersion: "0.0.4", arch: "arm64")
         #expect(sameVersion == nil)
     }
+
+    @Test("NotificationHistoryHelper deduplicates recent banners, caps size, and formats relative time")
+    func notificationHistoryHelper() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var list: [NotificationHistoryItem] = []
+        let first = NotificationHistoryItem(appName: "Mail", title: "Invoice", body: "Ready", timestamp: t0)
+        list = NotificationHistoryHelper.append(first, to: list, maxCount: 2)
+        #expect(list.count == 1)
+
+        // Duplicate within 60s is ignored
+        let dup = NotificationHistoryItem(appName: "Mail", title: "Invoice", body: "Ready", timestamp: t0.addingTimeInterval(20))
+        list = NotificationHistoryHelper.append(dup, to: list, maxCount: 2)
+        #expect(list.count == 1)
+
+        // Distinct items prepend and respect maxCount
+        let second = NotificationHistoryItem(appName: "Slack", title: "Deploy", timestamp: t0.addingTimeInterval(30))
+        let third = NotificationHistoryItem(appName: "BetterMac", title: "Timer Done", timestamp: t0.addingTimeInterval(40))
+        list = NotificationHistoryHelper.append(second, to: list, maxCount: 2)
+        list = NotificationHistoryHelper.append(third, to: list, maxCount: 2)
+        #expect(list.map(\.title) == ["Timer Done", "Deploy"])
+
+        #expect(NotificationHistoryHelper.relativeTime(from: t0, now: t0.addingTimeInterval(15)) == "Just now")
+        #expect(NotificationHistoryHelper.relativeTime(from: t0, now: t0.addingTimeInterval(180)) == "3m ago")
+        #expect(NotificationHistoryHelper.relativeTime(from: t0, now: t0.addingTimeInterval(7200)) == "2h ago")
+    }
 }
 
 @Suite("VPN")
@@ -490,5 +515,37 @@ struct RemoteClientTests {
         #expect(RemoteProfile.sftpQuote("/var/www/my \"file\"\\a.txt") == "\"/var/www/my \\\"file\\\"\\\\a.txt\"")
         #expect(RemoteProfile.sftpQuote("/tmp/evil\nrm -rf /") == nil)
         #expect(RemoteProfile.sftpQuote("/tmp/evil\rget /etc/passwd") == nil)
+    }
+}
+
+@Suite("Plugins")
+struct PluginTests {
+    @Test("PluginManifest parses JSON, clamps interval, and rejects path traversal")
+    func pluginManifestValidation() throws {
+        let validJSON = """
+        {
+          "id": "docker-status",
+          "name": "Docker",
+          "placement": "dock",
+          "icon": "shippingbox.fill",
+          "command": "docker ps -q | wc -l",
+          "interval": 1,
+          "popover": "index.html",
+          "enabled": true
+        }
+        """
+        let m = try PluginManifest.parse(data: Data(validJSON.utf8))
+        #expect(m.id == "docker-status")
+        #expect(m.placement == .dock)
+        #expect(m.interval == 5) // clamped to minimum 5s
+        #expect(m.popover == "index.html")
+        #expect(m.enabled)
+
+        let traversalJSON = """
+        {"id":"bad","name":"Bad","popover":"../../etc/passwd"}
+        """
+        #expect(throws: Error.self) {
+            _ = try PluginManifest.parse(data: Data(traversalJSON.utf8))
+        }
     }
 }

@@ -13,11 +13,17 @@ private struct NotchButtonFrameKey: PreferenceKey {
 struct NotchMenuView: View {
     @ObservedObject var store: SmoothStore
     @State private var buttonFrames: [Int: CGRect] = [:]
-    @State private var isHoveringNotch: Bool = false
+    @State private var hoverLeftWing: Bool = false
+    @State private var hoverCameraBridge: Bool = false
+    @State private var hoverRightWing: Bool = false
     @State var isDropTargeted: Bool = false
     @State private var isTopBarDropTargeted: Bool = false
 
     private let dropdownWidth: CGFloat = 270
+
+    private var isHoveringNotch: Bool {
+        hoverLeftWing || hoverCameraBridge || hoverRightWing
+    }
 
     private var isSmartExpanded: Bool {
         isHoveringNotch || store.activeNotchMenuID != nil || store.activeNotchUtility != nil
@@ -29,9 +35,9 @@ struct NotchMenuView: View {
                 Group {
                     switch store.topBarStyle {
                     case .smartNotch:
-                        smartNotchBar
+                        smartNotchBar(availableWidth: container.size.width)
                     case .threeIslands:
-                        threeIslandBar
+                        threeIslandBar(availableWidth: container.size.width)
                     case .off:
                         EmptyView()
                     }
@@ -56,12 +62,18 @@ struct NotchMenuView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
 
-                // Utility Dropdown (Apple Menu, Focus Timer, Scratchpad, Drop Shelf, Prayer Times, VPN, SSH/FTP)
+                // Utility Dropdown (Apple Menu, Focus Timer, Scratchpad, Drop Shelf, Prayer Times, VPN, SSH/FTP, Notifications)
                 if let utility = store.activeNotchUtility {
                     let uWidth: CGFloat = {
                         switch utility {
                         case .appleMenu: return 230
                         case .remote: return 350
+                        case .notifications: return 330
+                        case .plugin:
+                            if let id = store.activePluginID, let w = store.plugins.plugin(for: id)?.manifest.popoverWidth {
+                                return CGFloat(min(max(w + 28, 260), 420))
+                            }
+                            return 340
                         case .scratchpad, .prayer, .vpn: return 320
                         default: return 300
                         }
@@ -84,6 +96,25 @@ struct NotchMenuView: View {
                         .offset(x: max(12, xPos), y: store.notchHeight + 6)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
+
+                // Instant Liquid Glass Tooltip Pill below hovered Top Bar item
+                if store.activeNotchMenuID == nil,
+                   store.activeNotchUtility == nil,
+                   let tip = store.topBarTooltip {
+                    let tipX = store.topBarTooltipX ?? (container.size.width / 2)
+                    let clampedTipX = min(max(90, tipX), max(90, container.size.width - 90))
+                    Text(tip)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(store.theme.primaryText)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .liquidGlass(theme: store.theme, cornerRadius: 9, emphasized: true)
+                        .fixedSize()
+                        .position(x: clampedTipX, y: store.notchHeight + 16)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
             .coordinateSpace(name: "notchSpace")
             .onPreferenceChange(NotchButtonFrameKey.self) { frames in
@@ -96,31 +127,47 @@ struct NotchMenuView: View {
             .animation(.spring(response: 0.20, dampingFraction: 0.86), value: store.activeNotchUtility)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.glassTintRGB, store.glassColor.resolvedRGB)
     }
 
     // MARK: - Mode 1: Smart Auto-Collapse Notch + Dynamic Island
 
-    private var smartNotchBar: some View {
-        HStack(spacing: 0) {
-            // Left Wing (right-aligned flush to LEFT of camera)
+    private func smartNotchBar(availableWidth: CGFloat) -> some View {
+        let compact = availableWidth < 1280
+        let wingMaxW = max(160, (availableWidth - store.notchWidth - 20) / 2)
+
+        return HStack(spacing: 0) {
+            // Left Wing (right-aligned flush to LEFT of camera; hover only on visible wing)
             HStack(spacing: 0) {
-                HStack(spacing: 4) {
+                HStack(spacing: compact ? 2 : 4) {
                     appleLogoButton
                     if isSmartExpanded {
-                        leftUtilityStrip
+                        leftUtilityStrip(compact: compact)
                         Divider()
                             .frame(height: 14)
                             .opacity(0.3)
                             .padding(.horizontal, 2)
-                        ForEach(store.leftMenuItems) { item in
-                            trackedMenuButton(item)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 2) {
+                                ForEach(store.leftMenuItems) { item in
+                                    trackedMenuButton(item)
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 2) {
+                                    ForEach(store.leftMenuItems) { item in
+                                        trackedMenuButton(item)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: max(60, wingMaxW - 180))
                         }
                     } else {
                         smartCompactLeft
                     }
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 8)
+                .padding(.leading, compact ? 8 : 12)
+                .padding(.trailing, compact ? 6 : 8)
                 .frame(height: store.notchHeight)
                 .background(barBackground)
                 .clipShape(UnevenRoundedRectangle(
@@ -136,6 +183,7 @@ struct NotchMenuView: View {
                         .frame(height: 0.75)
                         .padding(.leading, 14)
                 }
+                .onHover { hoverLeftWing = $0 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
 
@@ -143,16 +191,29 @@ struct NotchMenuView: View {
             Rectangle()
                 .fill(Color.black)
                 .frame(width: store.notchWidth + 12, height: store.notchHeight)
+                .onHover { hoverCameraBridge = $0 }
                 .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
                     handleDrop(providers: providers)
                 }
 
-            // Right Wing (left-aligned flush to RIGHT of camera)
+            // Right Wing (left-aligned flush to RIGHT of camera; hover only on visible wing)
             HStack(spacing: 0) {
-                HStack(spacing: 4) {
+                HStack(spacing: compact ? 2 : 4) {
                     if isSmartExpanded {
-                        ForEach(store.rightMenuItems) { item in
-                            trackedMenuButton(item)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 2) {
+                                ForEach(store.rightMenuItems) { item in
+                                    trackedMenuButton(item)
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 2) {
+                                    ForEach(store.rightMenuItems) { item in
+                                        trackedMenuButton(item)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: max(60, wingMaxW - 180))
                         }
                         Divider()
                             .frame(height: 14)
@@ -160,11 +221,11 @@ struct NotchMenuView: View {
                             .padding(.horizontal, 2)
                         rightUtilityStrip
                     } else {
-                        smartCompactRight
+                        smartCompactRight(compact: compact)
                     }
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 12)
+                .padding(.leading, compact ? 6 : 8)
+                .padding(.trailing, compact ? 8 : 12)
                 .frame(height: store.notchHeight)
                 .background(barBackground)
                 .clipShape(UnevenRoundedRectangle(
@@ -180,11 +241,9 @@ struct NotchMenuView: View {
                         .frame(height: 0.75)
                         .padding(.trailing, 14)
                 }
+                .onHover { hoverRightWing = $0 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .onHover { hovering in
-            isHoveringNotch = hovering
         }
         .shadow(color: Color.black.opacity(0.30), radius: 10, x: 0, y: 4)
     }
@@ -225,7 +284,7 @@ struct NotchMenuView: View {
     }
 
     @ViewBuilder
-    private var smartCompactRight: some View {
+    private func smartCompactRight(compact: Bool) -> some View {
         if store.timerRemaining > 0 {
             Button {
                 store.toggleCountdown()
@@ -239,43 +298,47 @@ struct NotchMenuView: View {
             .buttonStyle(.plain)
         }
 
-        Text("↓ \(SpeedFormatter.format(bytesPerSecond: store.networkDownSpeed))")
-            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(store.theme.secondaryText)
-            .padding(.horizontal, 4)
+        if store.widgets.topBarNetworkSpeed {
+            Text("↓ \(SpeedFormatter.format(bytesPerSecond: store.networkDownSpeed))")
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(store.theme.secondaryText)
+                .padding(.horizontal, 4)
+        }
 
-        if store.showPrayerTimes {
-            prayerTopButton
+        if store.widgets.topBarPrayer {
+            prayerTopButton(compact: compact)
         }
     }
 
-    private var prayerTopButton: some View {
+    private func prayerTopButton(compact: Bool) -> some View {
         Button {
             if store.prayerSchedule == nil {
                 store.fetchPrayerTimes()
             }
             store.toggleNotchUtility(.prayer)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: "moon.haze.fill")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color(red: 0.42, green: 0.86, blue: 0.68))
                 if let next = store.nextPrayerInfo {
-                    Text(next.entry.name)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(store.theme.primaryText)
+                    if !compact {
+                        Text(next.entry.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(store.theme.primaryText)
+                    }
                     Text(next.entry.time)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(store.theme.secondaryText)
-                } else {
+                        .foregroundStyle(compact ? store.theme.primaryText : store.theme.secondaryText)
+                } else if !compact {
                     Text("Prayer")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(store.theme.primaryText)
                 }
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, compact ? 5 : 7)
             .frame(height: 24)
             .fixedSize(horizontal: true, vertical: false)
             .background(
@@ -284,24 +347,39 @@ struct NotchMenuView: View {
             )
         }
         .buttonStyle(.plain)
-        .help("Prayer Times (\(store.prayerCity))")
+        .topBarTooltip("Prayer Times (\(store.prayerCity))", store: store)
     }
 
     // MARK: - Mode 2: 3-Island Floating Glass Top Bar (Hyprland / SketchyBar style)
 
-    private var threeIslandBar: some View {
-        HStack(spacing: 0) {
+    private func threeIslandBar(availableWidth: CGFloat) -> some View {
+        let compact = availableWidth < 1280
+        let sideMaxW = max(140, (availableWidth - store.notchWidth - 180) / 2)
+
+        return HStack(spacing: 0) {
             // Left Island: Apple Menu + Active App Menus
             HStack(spacing: 2) {
                 appleLogoButton
-                ForEach(store.leftMenuItems + store.rightMenuItems) { item in
-                    trackedMenuButton(item)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 2) {
+                        ForEach(store.leftMenuItems + store.rightMenuItems) { item in
+                            trackedMenuButton(item)
+                        }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) {
+                            ForEach(store.leftMenuItems + store.rightMenuItems) { item in
+                                trackedMenuButton(item)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: max(80, sideMaxW - 44))
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, compact ? 8 : 10)
             .frame(height: 30)
             .liquidGlass(theme: store.theme, cornerRadius: 15, emphasized: true)
-            .padding(.leading, 12)
+            .padding(.leading, compact ? 8 : 12)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -310,8 +388,8 @@ struct NotchMenuView: View {
                 HStack {
                     smartCompactLeft
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 8)
+                .padding(.leading, compact ? 8 : 12)
+                .padding(.trailing, 6)
                 .frame(height: store.notchHeight)
                 .background(barBackground)
                 .clipShape(UnevenRoundedRectangle(
@@ -340,10 +418,10 @@ struct NotchMenuView: View {
                             .background(store.theme.chipBackground, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Focus Timer")
+                    .topBarTooltip("Focus Timer", store: store)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 12)
+                .padding(.leading, 6)
+                .padding(.trailing, compact ? 8 : 12)
                 .frame(height: store.notchHeight)
                 .background(barBackground)
                 .clipShape(UnevenRoundedRectangle(
@@ -355,24 +433,35 @@ struct NotchMenuView: View {
                 ))
             }
 
-            // Right Island: Network Speed + Scratchpad + Drop Shelf + Media/Timer
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("↓ \(SpeedFormatter.format(bytesPerSecond: store.networkDownSpeed))")
-                    Text("↑ \(SpeedFormatter.format(bytesPerSecond: store.networkUpSpeed))")
+            // Right Island: Network Speed + Utilities
+            HStack(spacing: compact ? 5 : 8) {
+                if store.widgets.topBarNetworkSpeed {
+                    HStack(spacing: 6) {
+                        Text("↓ \(SpeedFormatter.format(bytesPerSecond: store.networkDownSpeed))")
+                        if !compact {
+                            Text("↑ \(SpeedFormatter.format(bytesPerSecond: store.networkUpSpeed))")
+                        }
+                    }
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(store.theme.secondaryText)
+                    .topBarTooltip("Network Speed (Down / Up)", store: store)
+
+                    Divider().frame(height: 14).opacity(0.3)
                 }
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(store.theme.secondaryText)
 
-                Divider().frame(height: 14).opacity(0.3)
-
-                utilityIconStrip
+                ViewThatFits(in: .horizontal) {
+                    utilityIconStrip(compact: compact)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        utilityIconStrip(compact: compact)
+                    }
+                    .frame(maxWidth: max(100, sideMaxW - 90))
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, compact ? 8 : 12)
             .frame(height: 30)
             .liquidGlass(theme: store.theme, cornerRadius: 15, emphasized: true)
-            .padding(.trailing, 12)
+            .padding(.trailing, compact ? 8 : 12)
             .padding(.top, 4)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -392,44 +481,66 @@ struct NotchMenuView: View {
                 )
         }
         .buttonStyle(.plain)
-        .help("Mac Menu (About, Sleep, Restart, Shut Down)")
+        .topBarTooltip("Mac Menu (About, Sleep, Restart, Shut Down)", store: store)
     }
 
     // MARK: - Shared Utility Strip (Split evenly left & right)
 
-    private var leftUtilityStrip: some View {
-        HStack(spacing: 4) {
-            if store.showPrayerTimes {
-                prayerTopButton
+    private func leftUtilityStrip(compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 4) {
+            if store.widgets.topBarPrayer {
+                prayerTopButton(compact: compact)
             }
-            VPNButton(vpn: store.vpn, selected: store.activeNotchUtility == .vpn, theme: store.theme) {
-                store.toggleNotchUtility(.vpn)
+            if store.widgets.topBarVPN {
+                VPNButton(vpn: store.vpn, selected: store.activeNotchUtility == .vpn, theme: store.theme) {
+                    store.toggleNotchUtility(.vpn)
+                }
+                .topBarTooltip("SSL VPN", store: store)
             }
-            utilityButton(icon: "terminal", utility: .remote, badge: nil, help: "SSH & FTP Client")
+            if store.widgets.topBarRemote {
+                utilityButton(icon: "terminal", utility: .remote, badge: nil, help: "SSH & FTP Client")
+            }
         }
     }
 
     private var rightUtilityStrip: some View {
         HStack(spacing: 4) {
-            Button {
-                store.takeInteractiveScreenshot()
-            } label: {
-                Image(systemName: "camera.viewfinder")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(store.theme.primaryText)
-                    .frame(width: 24, height: 24)
+            if store.widgets.topBarScreenshot {
+                Button {
+                    store.takeInteractiveScreenshot()
+                } label: {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(store.theme.primaryText)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .topBarTooltip("Screenshot ⌘⇧4 (\(store.screenshotTarget.label))", store: store)
             }
-            .buttonStyle(.plain)
-            .help("Screenshot ⌘⇧4 (\(store.screenshotTarget.label))")
-            utilityButton(icon: "timer", utility: .media, badge: store.timerRemaining > 0 ? TimeFormatter.countdown(store.timerRemaining) : nil, help: "Focus Timer")
-            utilityButton(icon: "note.text", utility: .scratchpad, badge: store.scratchpadText.isEmpty ? nil : "•", help: "Quick Scratchpad")
-            utilityButton(icon: "tray.and.arrow.down.fill", utility: .dropShelf, badge: store.shelfItems.isEmpty ? nil : "\(store.shelfItems.count)", help: "Drop Shelf")
+            if store.widgets.topBarTimer {
+                utilityButton(icon: "timer", utility: .media, badge: store.timerRemaining > 0 ? TimeFormatter.countdown(store.timerRemaining) : nil, help: "Focus Timer")
+            }
+            if store.widgets.topBarScratchpad {
+                utilityButton(icon: "note.text", utility: .scratchpad, badge: store.scratchpadText.isEmpty ? nil : "•", help: "Quick Scratchpad")
+            }
+            if store.widgets.topBarDropShelf {
+                utilityButton(icon: "tray.and.arrow.down.fill", utility: .dropShelf, badge: store.shelfItems.isEmpty ? nil : "\(store.shelfItems.count)", help: "Drop Shelf")
+            }
+            if store.widgets.topBarNotifications {
+                utilityButton(
+                    icon: store.unreadNotificationCount > 0 ? "bell.badge.fill" : "bell.fill",
+                    utility: .notifications,
+                    badge: store.unreadNotificationCount > 0 ? "\(store.unreadNotificationCount)" : nil,
+                    help: "Notifications (\(store.notificationHistory.count))"
+                )
+            }
+            TopBarPluginsStrip(plugins: store.plugins, store: store)
         }
     }
 
-    private var utilityIconStrip: some View {
-        HStack(spacing: 4) {
-            leftUtilityStrip
+    private func utilityIconStrip(compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 4) {
+            leftUtilityStrip(compact: compact)
             rightUtilityStrip
         }
     }
@@ -455,7 +566,7 @@ struct NotchMenuView: View {
             )
         }
         .buttonStyle(.plain)
-        .help(help)
+        .topBarTooltip(help, store: store)
     }
 
     private func trackedMenuButton(_ item: AppMenuItem) -> some View {
@@ -526,14 +637,22 @@ struct NotchMenuView: View {
 
     @ViewBuilder
     private var barBackground: some View {
+        let overlayColor: Color = {
+            if let c = store.glassColor.resolvedRGB {
+                if store.theme == .dark {
+                    return Color(red: c.r * 0.28, green: c.g * 0.28, blue: c.b * 0.28).opacity(0.86)
+                } else {
+                    return Color(red: 0.62 + c.r * 0.38, green: 0.62 + c.g * 0.38, blue: 0.62 + c.b * 0.38).opacity(0.82)
+                }
+            }
+            return store.theme == .dark ? Color.black.opacity(0.84) : Color.white.opacity(0.80)
+        }()
         ZStack {
             VisualEffectBlur(
                 material: store.theme == .dark ? .hudWindow : .popover,
                 appearanceName: store.theme == .dark ? .vibrantDark : .vibrantLight
             )
-            (store.theme == .dark
-                ? Color.black.opacity(0.84)
-                : Color.white.opacity(0.80))
+            overlayColor
         }
     }
 }
@@ -597,6 +716,71 @@ private struct SubMenuRow: View {
         .buttonStyle(.plain)
         .disabled(!item.isEnabled)
         .onHover { isHovered = $0 }
+    }
+}
+
+private struct TopBarTooltipModifier: ViewModifier {
+    let text: String
+    @ObservedObject var store: SmoothStore
+    @State private var midX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { midX = geo.frame(in: .named("notchSpace")).midX }
+                        .onChange(of: geo.frame(in: .named("notchSpace")).midX) { _, newX in
+                            midX = newX
+                        }
+                }
+            }
+            .onHover { hovering in
+                if hovering {
+                    store.setTopBarTooltip(text, x: midX)
+                } else if store.topBarTooltip == text {
+                    store.setTopBarTooltip(nil)
+                }
+            }
+    }
+}
+
+private extension View {
+    func topBarTooltip(_ text: String, store: SmoothStore) -> some View {
+        modifier(TopBarTooltipModifier(text: text, store: store))
+    }
+}
+
+private struct TopBarPluginsStrip: View {
+    @ObservedObject var plugins: PluginController
+    @ObservedObject var store: SmoothStore
+
+    var body: some View {
+        ForEach(plugins.topBarPlugins) { plugin in
+            let isSelected = (store.activeNotchUtility == .plugin && store.activePluginID == plugin.id)
+            Button {
+                store.triggerTopBarPlugin(plugin)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: plugin.manifest.icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                    if let text = plugins.summaryText(for: plugin.id) {
+                        Text(text)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(isSelected ? Color.accentColor : store.theme.primaryText)
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .background(
+                    isSelected ? store.theme.chipBackground : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .topBarTooltip(plugin.manifest.name, store: store)
+        }
     }
 }
 

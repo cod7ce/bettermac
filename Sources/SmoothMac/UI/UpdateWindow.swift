@@ -116,5 +116,6 @@ struct UpdateAvailableView: View {
         .preferredColorScheme(store.theme == .dark ? .dark : .light)
         .liquidGlass(theme: store.theme, cornerRadius: 22, emphasized: true)
         .padding(12)
+        .environment(\.glassTintRGB, store.glassColor.resolvedRGB)
     }
 }

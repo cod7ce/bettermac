@@ -603,4 +603,64 @@ extension SmoothStore {
         }
     }
 
+    /// Reads visible macOS Notification Center banners via Accessibility and stores them in notificationHistory.
+    func captureMacOSNotificationBanners() {
+        guard AXIsProcessTrusted(),
+              let ncApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first else {
+            return
+        }
+        let axApp = AXUIElementCreateApplication(ncApp.processIdentifier)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let windows = windowsRef as? [AXUIElement] else {
+            return
+        }
+
+        for win in windows {
+            var texts: [String] = []
+            Self.collectStaticTexts(in: win, depth: 0, into: &texts)
+            let cleaned = texts
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !cleaned.isEmpty else { continue }
+            let appName: String
+            let title: String
+            let body: String
+            if cleaned.count >= 3 {
+                appName = cleaned[0]
+                title = cleaned[1]
+                body = cleaned.dropFirst(2).joined(separator: " — ")
+            } else if cleaned.count == 2 {
+                appName = "macOS"
+                title = cleaned[0]
+                body = cleaned[1]
+            } else {
+                appName = "macOS"
+                title = cleaned[0]
+                body = ""
+            }
+            recordNotification(appName: appName, title: title, body: body)
+        }
+    }
+
+    private static func collectStaticTexts(in element: AXUIElement, depth: Int, into out: inout [String]) {
+        guard depth < 7, out.count < 6 else { return }
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
+        if (roleRef as? String) == "AXStaticText" {
+            var valRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valRef) == .success,
+               let text = valRef as? String, !text.isEmpty {
+                out.append(text)
+            }
+            return
+        }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement] else { return }
+        for child in children {
+            collectStaticTexts(in: child, depth: depth + 1, into: &out)
+        }
+    }
+
 }

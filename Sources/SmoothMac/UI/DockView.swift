@@ -22,16 +22,19 @@ struct SmoothDockBarView: View {
     @State private var appAnchors: [String: CGFloat] = [:]
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            if store.isDockVisible {
-                dockBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        GeometryReader { geo in
+            let availW = geo.size.width
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if store.isDockVisible {
+                    dockBar(availableWidth: availW)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.bottom, 12)
+            .padding(.horizontal, availW < 1180 ? 8 : 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(.bottom, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .coordinateSpace(name: "dockSpace")
         .onPreferenceChange(DockAnchorKey.self) { map in
             Task { @MainActor in
@@ -44,6 +47,7 @@ struct SmoothDockBarView: View {
             }
         }
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: store.isDockVisible)
+        .environment(\.glassTintRGB, store.glassColor.resolvedRGB)
     }
 
     private func anchorTracker(for popover: ActivePopover) -> some View {
@@ -57,61 +61,77 @@ struct SmoothDockBarView: View {
 
     // MARK: - Modular Floating Glass Dock Bar
 
-    private var dockBar: some View {
-        HStack(spacing: 8) {
-            clockPill
-            spacesPill
+    private func dockBar(availableWidth: CGFloat) -> some View {
+        let compact = availableWidth < 1280
+        let ultraCompact = availableWidth < 1080
+
+        return HStack(spacing: compact ? 5 : 8) {
+            clockPill(showClock: store.widgets.dockClock, showDate: !ultraCompact)
+            if store.widgets.dockSpaces {
+                spacesPill(showCustomName: !compact)
+            }
             appsPill
-            metricsPill
-            calculatorPill
-            trayPill
+            if store.widgets.dockMetrics && !ultraCompact {
+                metricsPill
+            }
+            if store.widgets.dockCalculator {
+                calculatorPill
+            }
+            DockPluginsStrip(plugins: store.plugins, theme: store.theme) { plugin in
+                store.triggerDockPlugin(plugin, anchorX: anchors[.plugin])
+            }
+            .background(anchorTracker(for: .plugin))
+            if store.widgets.dockTray {
+                trayPill(showBTName: !compact)
+            }
         }
+        .frame(maxWidth: availableWidth)
         .foregroundStyle(store.theme.primaryText)
     }
 
-    // 1. Clock & Settings Pill (Calendar + Gear icon side by side)
-    private var clockPill: some View {
+    // 1. Clock & Settings Pill (Calendar + Gear icon side by side; Gear stays accessible even if Clock is hidden)
+    private func clockPill(showClock: Bool, showDate: Bool) -> some View {
         HStack(spacing: 6) {
-            Button {
-                store.togglePopover(.clock, anchorX: anchors[.clock])
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: store.theme == .dark ? "moon.stars.fill" : "sun.max.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(store.theme == .dark ? Color(red: 0.65, green: 0.84, blue: 1.0) : .orange)
-                    Text(store.timeString)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                    Rectangle()
-                        .fill(store.theme.secondaryText.opacity(0.35))
-                        .frame(width: 1, height: 14)
-                    Text(store.dateString)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(store.theme.secondaryText)
+            if showClock {
+                Button {
+                    store.togglePopover(.clock, anchorX: anchors[.clock])
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: store.theme == .dark ? "moon.stars.fill" : "sun.max.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(store.theme == .dark ? Color(red: 0.65, green: 0.84, blue: 1.0) : .orange)
+                        Text(store.timeString)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                        if showDate {
+                            Rectangle()
+                                .fill(store.theme.secondaryText.opacity(0.35))
+                                .frame(width: 1, height: 14)
+                            Text(store.dateString)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(store.theme.secondaryText)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 46)
+                    .background(anchorTracker(for: .clock))
                 }
-                .padding(.horizontal, 6)
-                .frame(height: 46)
-                .background(anchorTracker(for: .clock))
-            }
-            .buttonStyle(.plain)
-            .help("Calendar & Clock")
+                .buttonStyle(.plain)
+                .help("Calendar & Clock")
 
-            Rectangle()
-                .fill(store.theme.secondaryText.opacity(0.28))
-                .frame(width: 1, height: 18)
+                Rectangle()
+                    .fill(store.theme.secondaryText.opacity(0.28))
+                    .frame(width: 1, height: 18)
+            }
 
             Button {
-                store.togglePopover(.settings, anchorX: anchors[.settings])
+                store.openSettingsWindow()
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(store.activePopover == .settings ? Color.accentColor : store.theme.secondaryText)
+                        .foregroundStyle(store.theme.secondaryText)
                         .frame(width: 30, height: 30)
-                        .background(
-                            store.activePopover == .settings ? store.theme.chipBackground : Color.clear,
-                            in: Circle()
-                        )
                     if store.availableUpdate != nil {
                         Circle()
                             .fill(Color.green)
@@ -119,7 +139,6 @@ struct SmoothDockBarView: View {
                             .offset(x: -3, y: 3)
                     }
                 }
-                .background(anchorTracker(for: .settings))
             }
             .buttonStyle(.plain)
             .help(store.availableUpdate.map { "BetterMac Settings (v\($0.version) available)" } ?? "BetterMac Settings")
@@ -131,7 +150,7 @@ struct SmoothDockBarView: View {
     }
 
     // 2. Desktop / Spaces Control Pill
-    private var spacesPill: some View {
+    private func spacesPill(showCustomName: Bool) -> some View {
         HStack(spacing: 2) {
             Button {
                 store.switchDesktopPrevious()
@@ -152,7 +171,7 @@ struct SmoothDockBarView: View {
                     Image(systemName: "rectangle.3.group")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(store.activePopover == .spaces ? Color.accentColor : store.theme.primaryText)
-                    if let customName = store.currentDesktopName {
+                    if showCustomName, let customName = store.currentDesktopName {
                         Text(customName)
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
@@ -161,7 +180,7 @@ struct SmoothDockBarView: View {
                     Text("\(store.currentDesktopIndex)/\(store.desktopSpaces.count)")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(store.currentDesktopName != nil ? store.theme.secondaryText : store.theme.primaryText)
+                        .foregroundStyle((showCustomName && store.currentDesktopName != nil) ? store.theme.secondaryText : store.theme.primaryText)
                 }
                 .padding(.horizontal, 6)
                 .frame(height: 30)
@@ -193,7 +212,8 @@ struct SmoothDockBarView: View {
 
     // 3. Apps Pill (Launcher + Pinned & Running Mac Apps)
     private var appsPill: some View {
-        HStack(spacing: 4) {
+        let idealListWidth = max(40, CGFloat(store.dockApps.count) * 40)
+        return HStack(spacing: 4) {
             Button {
                 store.togglePopover(.launcher, anchorX: anchors[.launcher])
             } label: {
@@ -215,62 +235,90 @@ struct SmoothDockBarView: View {
                 .frame(width: 1, height: 20)
                 .padding(.horizontal, 2)
 
-            ForEach(store.dockApps) { app in
-                DockAppButton(
-                    app: app,
-                    theme: store.theme,
-                    onTap: { store.activateOrLaunch(app) },
-                    onHoverChanged: { hovering in
-                        if hovering {
-                            store.dockIconHoverEntered(app: app, anchorX: appAnchors[app.id])
-                        } else {
-                            store.dockIconHoverExited()
-                        }
-                    },
-                    onTogglePin: { store.togglePin(app) },
-                    onQuit: { store.quitApp(app) }
-                )
-                .background {
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: AppIconAnchorKey.self,
-                            value: [app.id: geo.frame(in: .named("dockSpace")).midX]
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(store.dockApps) { app in
+                        DockAppButton(
+                            app: app,
+                            theme: store.theme,
+                            onTap: { store.activateOrLaunch(app) },
+                            onHoverChanged: { hovering in
+                                if hovering {
+                                    store.dockIconHoverEntered(app: app, anchorX: appAnchors[app.id])
+                                } else {
+                                    store.dockIconHoverExited()
+                                }
+                            },
+                            onTogglePin: { store.togglePin(app) },
+                            onQuit: { store.quitApp(app) }
                         )
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: AppIconAnchorKey.self,
+                                    value: [app.id: geo.frame(in: .named("dockSpace")).midX]
+                                )
+                            }
+                        }
                     }
                 }
             }
+            .frame(maxWidth: idealListWidth)
         }
         .padding(.horizontal, 10)
         .frame(height: 46)
+        .layoutPriority(-1)
         .liquidGlass(theme: store.theme, cornerRadius: 23)
     }
 
-    // 4. M4 System Rings Pill (CPU & RAM, styled like Smooth's circular usage rings)
+    // 4. Apple Silicon Monitor Pill (CPU/RAM rings + CPU/GPU temperature)
     private var metricsPill: some View {
         Button {
             store.togglePopover(.metrics, anchorX: anchors[.metrics])
         } label: {
-            HStack(spacing: 10) {
-                MetricRingLabel(
-                    label: "CPU",
-                    percent: store.metrics.cpuPercent,
-                    color: Color(red: 0.42, green: 0.78, blue: 1.0),
-                    theme: store.theme
-                )
-                MetricRingLabel(
-                    label: "RAM",
-                    percent: store.metrics.memoryPercent,
-                    color: Color(red: 0.74, green: 0.56, blue: 1.0),
-                    theme: store.theme
-                )
+            VStack(spacing: 2) {
+                HStack(spacing: 10) {
+                    MetricRingLabel(
+                        label: "CPU",
+                        percent: store.metrics.cpuPercent,
+                        color: Color(red: 0.42, green: 0.78, blue: 1.0),
+                        theme: store.theme
+                    )
+                    MetricRingLabel(
+                        label: "RAM",
+                        percent: store.metrics.memoryPercent,
+                        color: Color(red: 0.74, green: 0.56, blue: 1.0),
+                        theme: store.theme
+                    )
+                }
+                if store.metrics.cpuTempCelsius != nil || store.metrics.gpuTempCelsius != nil {
+                    HStack(spacing: 8) {
+                        if let cpuT = store.metrics.cpuTempCelsius {
+                            Text("CPU \(Int(round(cpuT)))°C")
+                                .foregroundStyle(tempColor(cpuT))
+                        }
+                        if let gpuT = store.metrics.gpuTempCelsius {
+                            Text("GPU \(Int(round(gpuT)))°C")
+                                .foregroundStyle(tempColor(gpuT))
+                        }
+                    }
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                }
             }
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 12)
             .frame(height: 46)
             .fixedSize(horizontal: true, vertical: false)
             .background(anchorTracker(for: .metrics))
             .liquidGlass(theme: store.theme, cornerRadius: 23)
         }
         .buttonStyle(.plain)
+    }
+
+    private func tempColor(_ celsius: Double) -> Color {
+        if celsius >= 82 { return .red }
+        if celsius >= 65 { return .orange }
+        return store.theme.secondaryText
     }
 
     // 4.5 Calculator Pill
@@ -290,7 +338,7 @@ struct SmoothDockBarView: View {
     }
 
     // 5. Tray & Quick Settings Pill (with Background Tray Chevron ^)
-    private var trayPill: some View {
+    private func trayPill(showBTName: Bool) -> some View {
         HStack(spacing: 6) {
             Button {
                 store.refreshTrayApps()
@@ -324,7 +372,7 @@ struct SmoothDockBarView: View {
             Button {
                 store.togglePopover(.quickSettings, anchorX: anchors[.quickSettings])
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: showBTName ? 10 : 7) {
                     Image(systemName: store.metrics.wifiConnected ? "wifi" : "wifi.slash")
                         .font(.system(size: 13, weight: .semibold))
                     HStack(spacing: 3) {
@@ -335,7 +383,7 @@ struct SmoothDockBarView: View {
                                     ? Color(red: 0.35, green: 0.72, blue: 1.0)
                                     : (store.metrics.bluetoothOn ? store.theme.primaryText : store.theme.secondaryText.opacity(0.5))
                             )
-                        if let firstBT = store.metrics.connectedBluetoothDevices.first {
+                        if showBTName, let firstBT = store.metrics.connectedBluetoothDevices.first {
                             Text(firstBT.name)
                                 .font(.system(size: 11, weight: .medium))
                                 .lineLimit(1)
@@ -461,6 +509,41 @@ private struct MetricRingLabel: View {
             Text("\(Int(round(percent)))%")
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
+        }
+    }
+}
+
+private struct DockPluginsStrip: View {
+    @ObservedObject var plugins: PluginController
+    let theme: GlassTheme
+    let onTap: (LoadedPlugin) -> Void
+
+    var body: some View {
+        ForEach(plugins.dockPlugins) { plugin in
+            Button {
+                onTap(plugin)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: plugin.manifest.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    if let text = plugins.summaryText(for: plugin.id) {
+                        Text(text)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                    } else {
+                        Text(plugin.manifest.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .frame(height: 46)
+                .fixedSize(horizontal: true, vertical: false)
+                .liquidGlass(theme: theme, cornerRadius: 23)
+            }
+            .buttonStyle(.plain)
+            .help(plugin.manifest.name)
         }
     }
 }
